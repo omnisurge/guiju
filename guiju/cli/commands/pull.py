@@ -41,4 +41,5 @@ def add_parser(sub, parents) -> None:
     p.add_argument("--readable", action="store_true", help="用人类可读文件名（默认带 sha256 指纹；同名文件在就跳过、不校验内容）")
     p.add_argument("--force", action="store_true", help="已存在也重新下载")
     p.add_argument("--source", default="mohurd")
+    p.add_argument("--doc-key", default=None, help="多文档候选里按 doc_key 锁定一份（同名多份时用）")
     p.set_defaults(func=run)

@@ -3,7 +3,7 @@
 > 定稿：2026-10-30。取代 `docs/建筑规范CLI-蓝图.md` 的第三～七节。
 > 文件裁定见 `docs/audit-2026-10-30.md`。
 >
-> **文档状态（2026-11-27）**：本文是当前架构说明（v1.4.0 已对齐）；历史 ADR 0001/0002/0004/0005/0006 与 `docs/audit/*` 只作背景，当前实施约束见 [ADR 0007](adr/0007-atlas-currency-and-catalog.md) 与 [docs/spec-1.4.0.md](spec-1.4.0.md)。
+> **文档状态（2026-12-06）**：本文是 v1 架构说明（v1.4.0 已对齐，v1.5.0 的 Agent 分发增量见 [ADR 0008](adr/0008-agent-skills-and-usage-decoupling.md)）；历史 ADR 0001/0002/0004/0005/0006 与 `docs/audit/*` 只作背景，当前实施约束见 [ADR 0007](adr/0007-atlas-currency-and-catalog.md)、[ADR 0009](adr/0009-standard-documents-and-pull-routing.md) 与 [docs/spec-1.4.0.md](spec-1.4.0.md)。
 >
 > **修订状态（2026-11-27 / v1.4.0）**：v1.4.0（ADR 0007）在 v1.3.0 分层基础上新增标准图集只读时效/替代链与目录索引闭环，并对齐 PEP 639 打包与显式年份护栏：
 > - S0：升级 `pyproject.toml` 为 PEP 639（消除 `SetuptoolsDeprecationWarning`）并归档图集离线黄金夹具；
@@ -111,11 +111,11 @@ Rust 真正的收益只有一条，而它有牙齿：**"让非法状态无法表
 
 ### 语言层面的硬性约束
 
-- `requires-python = ">=3.10"`（当前声明 3.9 与代码风格不匹配，见 audit #缺陷表）。
+- `requires-python = ">=3.10"（CI 矩阵 3.10/3.12/3.13）。
 - 禁止引入第三方运行时依赖；PDF 页数/魔数解析自己写（`%PDF-` / `D0CF11E0` / `PK\x03\x04` / `<!doctype`）。
 - dev 依赖：`pytest`、`ruff`、`mypy`，不进运行时。
 - 中文处理：所有读写显式 `encoding="utf-8"`；URL 参数必须 percent-encode（HANDOFF 已踩：`UnicodeEncodeError`）。
-- 类型注解：`from __future__ import annotations` 保留；公开函数必须有注解（mypy 基础档）。
+- 类型注解：保留 `from __future__ import annotations`；`mypy` 只在 dev 依赖里，**未接入 CI 门禁**。
 
 ---
 
@@ -185,48 +185,9 @@ stderr : 全部日志、进度、警告
 
 **v1.5.0 收口（ADR 0008）**：将开发态约束与产品使用态契约/技能解耦——新增包内单一正文真源 `guiju/agent_assets/`（`contract.md` / `skill_frontmatter.yaml` / `history_hashes.json`），纯领域状态机 `domain/agent_assets.py`（零 I/O）、带外收据存储 `store/agent_receipts.py`（`GUIJU_HOME/agent-receipts.json`，`fcntl.flock`）、应用编排与 CLI `guiju agent {show|install|uninstall|status}`（完全绕开 `catalog.db`）、`EXIT_CONFLICT = 11`、MCP `initialize.instructions` 同源直读及 5 处可见输出净化守卫与 wheel/tag 门禁。
 
-### 目录结构（v1.5.0 现状对齐）
+### 目录结构
 
-```
-guiju/
-├── __init__.py            # 只导出 __version__
-├── __main__.py
-├── _version.py            # 版本单一来源（1.5.0）
-├── agent_assets/          # 使用态单一真源（contract.md / skill_frontmatter.yaml / history_hashes.json）
-├── report.py              # JSON 与人读两种投影（stdout/stderr）
-├── mcp.py                 # MCP stdio/HTTP 服务面（只读白名单 Store + 内联 batch + atlas_search + initialize.instructions）
-├── cli/
-│   ├── __init__.py        # build_parser / main（统一装配 AppContext；agent 子命令绕开 DB/autosync）
-│   └── commands/          # 每命令一文件：sync.py pull.py cite.py sources.py atlas.py agent.py ...
-├── application/
-│   ├── context.py  sync.py  pull.py  cite.py  resolve.py  status.py  sources.py  atlas.py  agent.py
-├── domain/
-│   ├── codes.py           # 归一化 / 角色判定 / 新旧关系
-│   ├── atlas.py           # 图集编号规范化 / 严格匹配 / HTML 解析器
-│   ├── agent_assets.py    # 技能拼接 / 标记截取 / 状态机与哈希校验纯逻辑（零 I/O）
-│   ├── cite.py            # 引用串（最需测试）
-│   ├── naming.py          # 文件名策略
-│   └── availability.py    # 可得性判定与评分
-├── ports/
-│   └── source.py          # Source/Catalog/Store/Currency/Fetcher Protocol
-├── adapters/
-│   └── store/sqlite.py    # schema + 迁移
-├── store/
-│   ├── sqlite.py          # SQLite schema v2（目录与版本关系）
-│   ├── currency.py        # DiskCurrencyCache（native-v1-*.json，兼容缺 replaced_by）
-│   ├── atlas.py           # 独立图集目录快照 GUIJU_HOME/atlas-catalog.json
-│   └── agent_receipts.py  # 独立受管技能收据 GUIJU_HOME/agent-receipts.json（flock + 原子替换）
-├── sources/               # 站点适配器（mohurd / shzjw，直连 guiju/net）
-├── currency/              # 时效适配器（native 默认含 csres/ccsn/stdsamr/jtst/dbba/shzjw/chinabuilding）
-└── net/
-    ├── body.py            # BodyClient（唯一正文下载与 finalize）
-    └── metadata.py        # MetadataClient（JSON/网页元数据请求 + probe_sink）
-migrations/0001_init.sql
-tests/
-  fixtures/catalog-page-1.html      # 列表页解析的离线夹具
-  fixtures/atlas/                   # 国标电子书库离线黄金夹具
-  test_cite.py  test_codes.py  test_agent_*.py  test_net_boundaries.py  test_mcp.py ...  # 领域测试套件（无 test_fix_*）
-```
+实际布局以 `guiju/` 与 `tests/` 为准；目录树不再复制到文档（复制即漂移）。
 
 > 拆分不是为了好看：`cite` 与 `codes` 是唯一值得写单测的纯逻辑，混在 536 行的 cli 里就永远测不了。
 
@@ -236,71 +197,8 @@ tests/
 
 **建模错误修正**：现模型以 `announcements` 为主体、`codes` 为附属索引，导致"无编号公告"（实测 39%）无法寻址，而"同编号多版本"无法表达。改为 **公告 ⇄ 版本（M:N + 角色）**，文件独立于编号存在。
 
-```sql
-PRAGMA user_version = 1;          -- 迁移与 schema 版本分离
-
--- 现实存在物：一条政府公告
-CREATE TABLE announcement (
-  id            INTEGER PRIMARY KEY,
-  url           TEXT NOT NULL UNIQUE,
-  legacy_url    TEXT,              -- zhengcefilelib 旧链，仅溯源
-  published_on  TEXT,              -- YYYY-MM-DD
-  title         TEXT NOT NULL,
-  doc_name      TEXT,              -- 《》内名称；60 条无书名号
-  category      TEXT NOT NULL,     -- national|industry|local|partial_revision|draft_en|other
-  body_sha256   TEXT,              -- 详情页指纹：改版检测的免费信号
-  fetched_at    TEXT
-);
-
--- 引用主体：一个版本号
-CREATE TABLE edition (
-  code_key      TEXT PRIMARY KEY,  -- GB55037-2022（归一化）
-  code_display  TEXT NOT NULL,     -- GB 55037-2022
-  title         TEXT,
-  mandatory     INTEGER DEFAULT 0,
-  status        TEXT NOT NULL DEFAULT 'unknown',  -- current|superseded|draft|unknown
-  replaces      TEXT,              -- 被它代替的 code_key
-  replaced_by   TEXT,
-  confidence    TEXT NOT NULL DEFAULT 'parsed'    -- parsed|ambiguous|manual
-);
-
--- 公告谈到了哪个版本，以及是什么身份
-CREATE TABLE mention (
-  ann_id        INTEGER NOT NULL REFERENCES announcement(id),
-  code_key      TEXT NOT NULL REFERENCES edition(code_key),
-  role          TEXT NOT NULL,     -- primary|superseded_ref|target_of_revision|mentioned
-  evidence      TEXT,              -- 命中的那句原文（人可复核）
-  PRIMARY KEY (ann_id, code_key)
-);
-
--- 正文文件（独立于编号，允许"无编号但有正文"）
--- 【2026-11-09 撤销】artifact 表已删除：正文归档归 kb-system，本地目录只留文件，
--- 幂等靠文件名 sha256 指纹现场复核（find_cached），不再落库。
-CREATE TABLE artifact (
-  id            INTEGER PRIMARY KEY,
-  ann_id        INTEGER NOT NULL REFERENCES announcement(id),
-  code_key      TEXT,              -- 可空
-  source        TEXT NOT NULL,     -- mohurd|sh_zjw|sc_119
-  page_url      TEXT NOT NULL,
-  file_url      TEXT NOT NULL,
-  label         TEXT,
-  sha256        TEXT UNIQUE,       -- 内容寻址的主键
-  bytes         INTEGER,
-  magic         TEXT,              -- pdf|doc|docx|zip|html
-  pages         INTEGER,
-  verdict       TEXT NOT NULL,     -- ok|ambiguous|wrong_attachment|not_pdf|truncated|blocked
-  local_path    TEXT,               -- 只是缓存；溯源靠 sha256
-  fetched_at    TEXT
-);
-
--- 每次出站请求的韧性台账（M4 观测的数据源）
-CREATE TABLE probe (
-  id INTEGER PRIMARY KEY, source TEXT, url TEXT, status INTEGER,
-  bytes INTEGER, outcome TEXT, note TEXT, at TEXT
-);
-
-CREATE TABLE corpus_meta (k TEXT PRIMARY KEY, v TEXT);
-```
+> 建表语句的真源是 `guiju/store/schema.sql`（`SCHEMA_VERSION = 2`）；本文只保留建模决策，不复制 DDL。
+> 2026-11-09 撤销 `artifact` 表：正文归档归 kb-system，本地幂等靠文件名 sha256 指纹。
 
 ### 角色判定规则（`domain/codes.py`）
 
@@ -315,22 +213,7 @@ CREATE TABLE corpus_meta (k TEXT PRIMARY KEY, v TEXT);
 
 ## 六、命令行面 v2
 
-保留现有 8 命令（设计是对的），新增 2 个，修全局 flag。
-
-```bash
-guiju sync [--pages N] [--page-size 100]        # 增量：遇 0 新增即停 + 尾部抽样比对
-guiju search <kw>...      [--level --status --limit --offline]
-# guiju index 已于 v0.13.0 删除（ADR 0001）：编号解析在 pull/which 时顺带完成
-guiju show <ref>
-guiju pull <ref> [--out DIR] [--force]          # 幂等；默认 ~/.guiju/library/
-guiju cite <ref> [clause] [--strict]            # 核心价值点
-# verify / provenance 已删除（2026-11-09）：正文归档归 kb-system，
-# 本地幂等与完整性靠文件名 sha256 指纹，来源经 MCP announcement 工具回查。
-guiju status [--json]                            # 新增：目录水位/覆盖度/失败分布
-guiju sources [--probe]                          # 新增：适配器健康与最近失败
-
-全局（每个子命令都接受）：--json --db PATH --offline --quiet --version
-```
+命令与参数的真源是 `README.md` 的「命令」表与 `guiju/cli/`；本文不再复制命令清单。
 
 `<ref>` 三种形态保持不变（URL / 公告ID / 编号），但解析优先级明确：
 **精确编号 → 编号模糊 → 公告ID → URL**，多候选时返回 `candidates[]` 并退出 32，绝不替用户挑。
@@ -362,21 +245,7 @@ guiju sources [--probe]                          # 新增：适配器健康与�
 
 ## 八、失败模式与退出码（稳定契约）
 
-| 码 | 含义 | agent 动作 |
-|---|---|---|
-| 0 | 成功（含"搜索无结果"） | 继续 |
-| 10 | 已存在且校验通过 | 跳过 |
-| 20 | 源不可达（网络/5xx/超时） | 稍后重试 |
-| 30 | 公告无附件 / 格式不符 | 换备源或报人工 |
-| 31 | 编号无法定位到公告 | 先 `sync`；仍无则说明无公开正文公告 |
-| **32** | 编号/公告**多候选或有歧义** | **必须让用户选**（不许猜） |
-| **33** | 附件多个且无法判定 | 报人工（附全部候选 label+url） |
-| 40 | 命中合规护栏 | **停止，不重试** |
-| 50 | 页面结构变更，需人介入改适配器 | 上报 |
-
-`--json` 失败体统一：`{"ok":false,"exit":N,"error":"中文原因","hint":"下一步","candidates":[...]}`。失败体不含成功字段：`cite` 只在 `ok:true` 成功体出现；`warnings`/`currency_check` 是诊断字段，不是可引用文本。读取 `ok:false` 的 `cite` 属未定义行为。
-
----
+退出码、失败体形状与 agent 动作的唯一真源是 `README.md`「退出码（稳定契约）」与 `guiju/agent_assets/contract.md`；本文不复制决策表（历史上这里漏过 11/34，正是复制造成的漂移）。
 
 ## 九、里程碑与验收（基线均为本次实测）
 

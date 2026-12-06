@@ -55,14 +55,20 @@ def bigrams(token: str) -> list[str]:
     return [token[i : i + 2] for i in range(len(token) - 1)]
 
 
-def _haystack(entry: dict) -> tuple[str, str, str]:
+def _haystack(entry: dict) -> tuple[str, str, str, str]:
     name = normalize(entry.get("name") or "")
     title = normalize(entry.get("title") or "")
     codes = " ".join(normalize(c) for c in entry.get("codes") or [])
-    return name, title, codes
+    documents = " ".join(
+        normalize(f"{doc.get('title') or ''} {doc.get('part') or ''}")
+        for doc in entry.get("documents") or []
+    )
+    return name, title, codes, documents
 
 
-def _score_token(name: str, title: str, codes: str, token: str) -> tuple[int, str]:
+def _score_token(
+    name: str, title: str, codes: str, documents: str, token: str
+) -> tuple[int, str]:
     if token and token in codes:
         return 900, "contains_code"
     if not token:
@@ -73,6 +79,8 @@ def _score_token(name: str, title: str, codes: str, token: str) -> tuple[int, st
         return 1000, "prefix_name"
     if token in name:
         return 800, "contains_name"
+    if token in documents:
+        return 700, "contains_document"
     if token in title:
         return 600, "contains_title"
     return 0, ""
@@ -87,11 +95,11 @@ def rank(entries: list[dict], tokens: list[str]) -> tuple[list[Hit], str]:
     strict: list[Hit] = []
     strict_ids: set = set()
     for entry in entries:
-        name, title, codes = _haystack(entry)
+        name, title, codes, documents = _haystack(entry)
         total, kinds = 0, []
         matched_all = True
         for token in tokens:
-            score, kind = _score_token(name, title, codes, token)
+            score, kind = _score_token(name, title, codes, documents, token)
             if score == 0:
                 matched_all = False
                 break
@@ -114,8 +122,8 @@ def rank(entries: list[dict], tokens: list[str]) -> tuple[list[Hit], str]:
     for entry in entries:
         if entry.get("id") in strict_ids:
             continue
-        name, title, codes = _haystack(entry)
-        hay = f"{name} {title} {codes}"
+        name, title, codes, documents = _haystack(entry)
+        hay = f"{name} {title} {codes} {documents}"
         matched = sum(1 for g in grams if g in hay)
         if matched < need:
             continue
@@ -134,7 +142,7 @@ def rank(entries: list[dict], tokens: list[str]) -> tuple[list[Hit], str]:
                 if entry.get("id") in taken:
                     continue
                 # 只看名称与编号：标题常被"等N项标准"式公告污染，放开会误召回
-                name, _title, codes = _haystack(entry)
+                name, _title, codes, _documents = _haystack(entry)
                 if all(ch in f"{name} {codes}" for ch in chars):
                     char_hits.append(Hit(entry, 300, "fuzzy_chars"))
 

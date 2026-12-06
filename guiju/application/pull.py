@@ -31,7 +31,7 @@ from ..errors import (
 )
 from ..files import find_cached, sha256_bytes, sha256_file
 from ..ports.store import StorePort
-from .resolve import resolve
+from .resolve import resolve, source_of
 
 #: 这些退出码表示"需要人或环境干预"，批量时视为未达成
 _SEVERE = (1, 20, 40, 50)
@@ -178,8 +178,17 @@ def _pull_api(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
     from ..domain.codes import Mention, normalize_key
     from ..errors import AmbiguousCode, NotIndexed
 
+    if ref.lower().startswith(("http://", "https://")):
+        raise BadUsage(
+            f"{source.display_name}只接受标准编号或名称，不接受公告 URL",
+            hint="上海地标没有可抓的公告页；请改用编号或名称，例如 guiju pull DG/TJ08-2007 --source shzjw",
+        )
+
+    # 只认类上真正实现的 find_documents；mock.Mock() 会自动生成任意属性，
+    # 不能把它的 auto-mock 当成文档检索方法。
+    finder = getattr(type(source), "find_documents", None)
     try:
-        hits = source.find(ref)
+        hits = source.find_documents(ref) if callable(finder) else source.find(ref)
     except GuijuError as exc:
         # W4-2：检索阶段没有单一 rec，不得拿候选日期冒充可得性。
         raise _attach_availability(exc) from None
@@ -191,13 +200,36 @@ def _pull_api(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
             availability=window.value,
             availability_note=note,
         )
+    wanted = getattr(args, "doc_key", None)
+    if wanted:
+        hits = [h for h in hits if h.get("doc_key") == wanted]
+        if not hits:
+            raise BadUsage(
+                f"{source.display_name}没有 doc_key 为「{wanted}」的文档",
+                hint="从多文档 32 候选里复制 doc_key 再重跑",
+            )
     if len(hits) > 1:
-        window, note = _availability_of(None)
+        # 多份文档日期一致时，日期仍是可得性证据；不一致才交 unknown。
+        dates = {h.get("published_on") or "" for h in hits}
+        published = dates.pop() if len(dates) == 1 else None
+        window, note = _availability_of(published)
         raise AmbiguousCode(
-            f"「{ref}」在{source.display_name}命中 {len(hits)} 条，需要人指定",
+            f"「{ref}」在{source.display_name}命中 {len(hits)} 份文档，需要人指定",
+            hint=(
+                "同一编号可能含上下册/附录/分册；用精确名称重跑，"
+                "同名多份时加 --doc-key <候选 doc_key>，例如 "
+                "guiju pull '<名称>' --source shzjw --doc-key '<doc_key>'"
+            ),
             candidates=[
-                {"code": h["code"], "name": h["name"], "published_on": h["published_on"]}
-                for h in hits[:10]
+                {
+                    "code": h["code"],
+                    "name": h["name"],
+                    "part": h.get("part", ""),
+                    "doc_key": h.get("doc_key"),
+                    "file_id": h.get("file_id"),
+                    "published_on": h["published_on"],
+                }
+                for h in hits
             ],
             availability=window.value,
             availability_note=note,
@@ -231,6 +263,24 @@ def _pull_api(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
             rec["name"],
             "local_standard",
         )
+        doc_key = rec.get("doc_key") or (
+            f"name:{code_key}|{rec['name']}" if code_key else f"name:{rec['name']}"
+        )
+        store.upsert_document(
+            ann_id,
+            {
+                "doc_key": doc_key,
+                "source": source.id,
+                "file_id": rec.get("file_id"),
+                "title": rec["name"],
+                "part": rec.get("part", ""),
+                "role": rec.get("role", "main"),
+                "download_url": rec.get("download_url"),
+                "published_on": rec["published_on"],
+                "implement_on": rec.get("implement_on") or "",
+                "status": rec.get("status") or "current",
+            },
+        )
         if code_key:
             codes = Codes(
                 mentions=(
@@ -248,8 +298,11 @@ def _pull_api(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
             persist_codes(store, ann_id, codes, rec["name"], status=rec.get("status"))
         store.commit()
 
+    # 同一编号下的多份文档共用编号与名称，落盘/幂等必须带 doc_key（或 file_id）身份，
+    # 否则第二份会命中第一份的缓存并伪成功返回 10。
+    identity = str(rec.get("doc_key") or rec.get("file_id") or "")
     if not args.force:
-        cached = find_cached(out_dir, code_key, rec["name"], readable=args.readable)
+        cached = find_cached(out_dir, code_key, rec["name"], readable=args.readable, identity=identity)
         if cached:
             path, digest = cached
             _remember()
@@ -259,6 +312,9 @@ def _pull_api(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
                 "source": source.id,
                 "code": rec["code"],
                 "name": rec["name"],
+                "part": rec.get("part", ""),
+                "doc_key": rec.get("doc_key"),
+                "file_id": rec.get("file_id"),
                 "path": str(path),
                 "sha256": digest,
                 "bytes": path.stat().st_size,
@@ -290,9 +346,9 @@ def _pull_api(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
 
     digest = sha256_file(part)
     dest = out_dir / (
-        naming.readable_name(code_key, rec["name"])
+        naming.readable_name(code_key, rec["name"], identity=identity)
         if args.readable
-        else naming.library_name(code_key, rec["name"], digest)
+        else naming.library_name(code_key, rec["name"], digest, identity=identity)
     )
     dest.parent.mkdir(parents=True, exist_ok=True)
     _finalize_body(part, dest)
@@ -307,6 +363,9 @@ def _pull_api(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
         "source": source.id,
         "code": rec["code"],
         "name": rec["name"],
+        "part": rec.get("part", ""),
+        "doc_key": rec.get("doc_key"),
+        "file_id": rec.get("file_id"),
         "path": str(dest),
         "sha256": digest,
         "bytes": nbytes,
@@ -377,6 +436,36 @@ def _pull_one(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
             )
     ann = target["ann"]
     ann_id = int(ann["id"])
+
+    if getattr(args, "doc_key", None) and not getattr(source, "api_mode", False):
+        raise BadUsage(
+            "--doc-key 只适用于上海地标 API 源的多文档候选",
+            hint="住建部公告没有文档候选；去掉 --doc-key 后按编号/名称下载",
+        )
+
+    # 默认 --source mohurd 也可能 resolve 到上海公告；绝不能拿错源的解析器去抓。
+    actual = source_of(ann["url"])
+    actual_id = actual["id"]
+    current_id = getattr(source, "id", "")
+    if (
+        isinstance(current_id, str)
+        and current_id
+        and actual_id not in ("unknown", current_id)
+    ):
+        if actual_id == "shzjw" and ref.lower().startswith(("http://", "https://")):
+            hint = (
+                "该公告属于上海地标源；上海源只接受编号/名称，"
+                "请改用 guiju pull <编号> --source shzjw"
+            )
+        else:
+            hint = (
+                f"该公告属于{actual['label']}；请加 --source {actual_id} 重试："
+                f"guiju pull {ref!r} --source {actual_id}"
+            )
+        raise BadUsage(
+            f"当前数据源 {getattr(source, 'id', '?')} 无法解析{actual['label']}的公告页",
+            hint=hint,
+        )
 
     # 多名称公告（P1-3）：doc_name 只是标题里第一个名称，不能代表整条公告。
     # 按名称 pull 时用用户要的那一本；按编号/ID/URL pull 时没有这个信息，

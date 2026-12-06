@@ -9,9 +9,9 @@
 <!-- guiju:mcp-summary:begin -->
 1. **主路径是 `--json`（CLI）与只读工具（MCP）**：
    - CLI 在 `--json` 下 `stdout` 只输出 JSON，日志与告警一律在 `stderr`；直接解析 `stdout`，不要正则人类输出。
-   - MCP 服务仅提供只读工具：`query`（查编号现行状态与 `replaced_by`）、`verify`（返回 `code<TAB>status`）、`batch`（仅接受内联 `codes[]`）、`announcement`（仅返回公告与附件元数据，不下载不落盘）、`atlas_search`（只读检索本地图集索引）；MCP 永不提供安装/写盘能力，也**永远不会返回退出码 `11`**。
+   - MCP 服务仅提供只读工具：`query`（查编号现行状态与 `replaced_by`）、`verify`（返回 `code<TAB>status`）、`batch`（仅接受内联 `codes[]`）、`announcement`（仅返回公告与附件元数据，不下载不落盘）、`atlas_search`（只读检索本地图集索引）；MCP 不提供安装或业务写盘能力（首次调用若缺库只建空 schema，属本地缓存），也**永远不会返回退出码 `11`**。
 2. **全程无交互、多候选交人选**：
-   - 工具不存在交互确认提示；当遇到 `32`（`ambiguous_code`）或 `33`（`ambiguous_attachment`）时，必须停下并把 `candidates` 原样交由人工选择，禁止按年份或字母序自行定版或兜底取第一个。
+   - 工具不存在交互确认提示；当遇到 `32`（`ambiguous_code`）或 `33`（`ambiguous_attachment`）时，必须停下并把 `candidates` 原样交由人工选择，禁止按年份、字母序或文件顺序自行定版/兜底取第一个（`32` 也可能是同一公告下的多份文档，如上下册或附件）。
 3. **版权与合规边界（不可绕过）**：
    - 仅从 `*.gov.cn` 公开政府页面采集强制/公开标准正文并按单 host `1.2s/请求` 限速；不得尝试绕过域名白名单或限速。
    - 标准图集（如 `G101`、`22G101-1`、`粤25G/T116`）属版权出版物，仅支持只读元数据时效核验与本地图集目录检索（`guiju which`、`guiju atlas` 或 MCP `query`/`verify`/`atlas_search`）；`pull`、`cite` 与 MCP `announcement` 对图集显式拒绝且零下载。
@@ -72,7 +72,7 @@
 | 20 | `unreachable` | 退避后重试一次；仍失败就报告「源不可达」 |
 | 30 | `no_attachment` / `bad_attachment` | 读 `hint` 与 `availability`；若是 `pre_window`，这是**正常事实**，不要重试，直接向用户说明 |
 | 31 | `not_indexed` | 名称检索无命中，或时效服务给不出名称 → 先确认 `catalog` 状态并按需 `guiju sync`；仍无则说明该标准没有公开正文公告（**不要重试**，可先 `guiju which` 确认） |
-| 32 | `ambiguous_code` | **停下来**，把 `candidates` 原样交给人选。禁止按年份/字母序自行判断哪个是现行版 |
+| 32 | `ambiguous_code` | **停下来**，把 `candidates` 原样交给人选。触发场景含同名多版本、以及同一公告下的多份文档（上下册/附件）；禁止按年份/字母序/文件序自行判断哪个是现行版或主文档 |
 | 33 | `ambiguous_attachment` | **停下来**，把 `candidates`（label + url）交给人选。禁止兜底取第一个 |
 | 34 | `no_currency_record` | 时效路由未覆盖该编号体系（原生侧无此前缀）。**不要** `sync`——这不是本地目录缺口；换名称路径 `search`/`pull` |
 | 40 | `compliance` | **立即停止**。不重试、不换 UA、不换代理、不找镜像绕过 |
@@ -91,11 +91,12 @@
 
 ### 目录自刷新状态（`catalog` 字段）
 
-任何命令的 `--json` 结果都会携带一个 `catalog` 字段：
+除 `guiju agent`、全局 `--version`/无子命令与目录装配前的用法错误外，`--json` 结果都会携带一个 `catalog` 字段（这些路径不读目录库，因此没有该字段）：
 
 ```jsonc
+// 示例值：announcements 是实时读数，数量随上游变动，不要写死
 "catalog": {"state":"fresh","age_days":0.01,"synced_at":"2026-10-31 10:10:27",
-            "announcements":3255,"new":null,"retry_after_seconds":null,"message":""}
+            "announcements":0,"new":null,"retry_after_seconds":null,"message":""}
 ```
 
 | state | 含义 | 你做什么 |
@@ -170,12 +171,12 @@
  "code":"JGJ/T 450-2018","code_key":"JGJ/T450-2018","clause":"5.2.1",
  "confidence":"parsed","warnings":[],"url":"…"}
 
-// 失败（任何命令统一形状）
+// 失败（业务命令统一形状；argparse 用法错误是唯一例外：exit 2，仅 stderr 文本、无 JSON）
 {"ok":false,"exit":33,"reason":"ambiguous_attachment","error":"…","hint":"…",
  "candidates":[{"label":"…","url":"…"}]}
 
 // status 成功
-{"ok":true,"announcements":3255,"editions":0,"mentions":0,"synced_at":"…",
+{"ok":true,"announcements":0,"editions":0,"mentions":0,"synced_at":"…",  // announcements 为实时读数
  "coverage":{"full_text_since_year":2014,"in_window":1777,"pre_window":1477,"statement":"…"}}
 ```
 

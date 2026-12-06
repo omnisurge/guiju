@@ -35,6 +35,14 @@ DEFAULT_MAX_WORKERS = 8
 #: announcement 只读库必须完整具备的核心表；缺任何一张都不能假装"目录为空"。
 _CORE_SCHEMA_TABLES = ("announcement", "edition", "mention", "scan", "corpus_meta")
 
+#: MCP 只回元数据；正文下载必须走 CLI。放在服务端附加而不是改 contract.md，
+#: 避免改写已发布 1.5.0 的 SKILL.md 历史哈希（history_hashes.json 只增不改）。
+MCP_CLI_HINT = (
+    "MCP 只返回公告/附件/文档元数据，不下载正文。需要 PDF 时在 CLI 运行 "
+    "`guiju pull <编号|名称> --json`；上海地标加 `--source shzjw`；"
+    "同一编号多份文档时 pull 返回 32 候选，同名多份用 `--doc-key` 锁定。"
+)
+
 TOOLS = (
     {
         "name": "query",
@@ -79,7 +87,10 @@ TOOLS = (
         "name": "announcement",
         "description": (
             "按编号/规范名/公告ID/公告URL定位住建部与上海地标公告并抓公告页解析附件链接，"
-            "返回元数据（不下载正文、不落盘；图集属版权出版物无免费公告，请改用 query 或 atlas_search）。"
+            "返回元数据与 documents 列表（不下载正文、不落盘；图集属版权出版物无免费公告，"
+            "请改用 query 或 atlas_search）。需要正文 PDF 时用 CLI guiju pull，"
+            "上海地标加 --source shzjw；同一编号多份文档时 pull 会返回 32 候选，"
+            "同名多份用 --doc-key 锁定。"
         ),
         "inputSchema": {
             "type": "object",
@@ -206,6 +217,7 @@ class _ReadOnlyStore:
         "schema_version",
         "get_ann",
         "get_ann_by_url",
+        "documents_for",
         "count_announcements",
         "max_published_on",
         "catalog_entries",
@@ -509,6 +521,11 @@ class McpServer:
                     ro, ref, currency=self.backend, allow_network=False,
                     sources=registry())
                 ann = dict(target["ann"])
+                try:
+                    documents = ro.documents_for(int(ann["id"]))
+                except AttributeError:
+                    # 旧库/测试替身没有文档层时降级为空列表，不阻断公告查询。
+                    documents = []
             window = availability.state(ann["published_on"])
             source_id = lookup.source_of(ann["url"])["id"]
             source = registry().get(source_id)
@@ -558,6 +575,12 @@ class McpServer:
                 "attachment_url": choice.url if choice else None,
                 "attachment_label": choice.label if choice else None,
                 "attachment_candidates": candidates,
+                "documents": documents,
+                "download_hint": (
+                    "需要正文 PDF 时在 CLI 运行 guiju pull <编号|名称> --json；"
+                    "上海地标加 --source shzjw；同一编号多份文档时 pull 会返回 32 候选，"
+                    "同名多份用 --doc-key 锁定。"
+                ),
             }
             return _text_result(json.dumps(payload, ensure_ascii=False))
         except GuijuError as exc:
@@ -649,7 +672,7 @@ class McpServer:
                     "protocolVersion": requested if requested in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[-1],
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "guiju", "version": __version__},
-                    "instructions": load_mcp_instructions(),
+                    "instructions": load_mcp_instructions() + "\n\n" + MCP_CLI_HINT,
                 },
             }
         if method in ("notifications/initialized", "notifications/cancelled"):

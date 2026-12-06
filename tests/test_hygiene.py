@@ -29,6 +29,11 @@ def _current_version() -> str:
     return match.group(1)
 
 
+def _uncommented(text: str) -> str:
+    """去掉行注释：CI 矩阵与忽略规则只认真正生效的行。"""
+    return "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+
+
 def _pretty_version(version: str) -> str:
     match = re.fullmatch(r"(\d+\.\d+\.\d+)(?:(a|b|rc)(\d+))?", version)
     if not match:
@@ -42,13 +47,18 @@ def _pretty_version(version: str) -> str:
 
 class CiConstraintTest(unittest.TestCase):
     def test_matrix_covers_declared_minimum(self):
-        """声明支持 3.10，就必须在 3.10 上真的跑过。"""
+        """声明支持 3.10，就必须在 3.10 上真的跑过（注释不算矩阵）。"""
         requires = re.search(r'requires-python\s*=\s*">=\s*([0-9.]+)"', _read("pyproject.toml"))
         self.assertIsNotNone(requires, "pyproject 里找不到 requires-python")
         declared_min = requires.group(1)
 
-        matrix = re.search(r"python:\s*\[([^\]]+)\]", _read(".github/workflows/ci.yml"))
-        self.assertIsNotNone(matrix, "ci.yml 里找不到版本矩阵")
+        workflow = _uncommented(_read(".github/workflows/ci.yml"))
+        start = workflow.find("strategy:")
+        end = workflow.find("steps:", start)
+        self.assertNotEqual(start, -1, "ci.yml 缺少 strategy 段")
+        block = workflow[start:end] if end != -1 else workflow[start:]
+        matrix = re.search(r"python:\s*\[([^\]]+)\]", block)
+        self.assertIsNotNone(matrix, "ci.yml 的 strategy 段里找不到 python 版本矩阵")
         versions = re.findall(r"[\"']([0-9]+\.[0-9]+)[\"']", matrix.group(1))
         self.assertIn(declared_min, versions, f"CI 矩阵 {versions} 未覆盖声明的下限 {declared_min}")
 
@@ -70,9 +80,33 @@ class CiConstraintTest(unittest.TestCase):
 
 class IgnoreConstraintTest(unittest.TestCase):
     def test_standards_never_enter_repo(self):
-        ignore = _read(".gitignore")
+        # 注释行不算规则：`# *.pdf` 挡不住任何东西
+        entries = {
+            line.strip()
+            for line in _read(".gitignore").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        }
         for pattern in ("*.pdf", "library/", "*.db"):
-            self.assertIn(pattern, ignore, f".gitignore 缺少 {pattern}")
+            self.assertIn(pattern, entries, f".gitignore 缺少实际生效的 {pattern}")
+
+
+class OfflineGateTest(unittest.TestCase):
+    def test_local_ci_never_runs_live_e2e(self):
+        """pre-push/ci.sh 与 push 触发的 workflow 只能跑 --offline 的 e2e。"""
+        for rel in ("scripts/ci.sh", ".githooks/pre-push"):
+            for number, line in enumerate(_read(rel).splitlines(), 1):
+                if "scripts/e2e.py" in line:
+                    self.assertIn("--offline", line, f"{rel}:{number} 在本地门禁里跑了联网 e2e")
+
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            text = _read(str(path.relative_to(ROOT)))
+            triggers = text.split("jobs:")[0]
+            on_push = re.search(r"(?m)^\s+(push|pull_request):", triggers)
+            if not on_push:
+                continue
+            for number, line in enumerate(text.splitlines(), 1):
+                if "scripts/e2e.py" in line:
+                    self.assertIn("--offline", line, f"{path.name}:{number} 的 push 门禁跑了联网 e2e")
 
 
 class DocConstraintTest(unittest.TestCase):

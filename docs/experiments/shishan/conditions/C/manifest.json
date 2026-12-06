@@ -1,0 +1,13 @@
+{
+  "name": "C",
+  "description": "最小根：B 再去掉 CONTRIBUTING 与技能，AGENTS.md 换成最小根版本",
+  "delete": [
+    "docs/ARCHITECTURE.md",
+    "docs/adr",
+    "docs/sources.md",
+    "deploy/README.md",
+    "CONTRIBUTING.md",
+    ".agents/skills"
+  ],
+  "overlay": null
+}

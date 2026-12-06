@@ -36,17 +36,29 @@ def _catalog_message(
     if not sources:
         return "没有可用的数据源配置"
     if not all_complete:
+        incomplete = [s for s in sources if not s["complete"]]
         detail = "; ".join(
-            f"{s['source']}={s['reason'] or 'unknown'}"
-            for s in sources
-            if not s["complete"]
+            f"{s['source']}={s['reason'] or 'unknown'}" for s in incomplete
         )
-        return f"存在未完整源（{detail}）；目录年龄不可用，运行 guiju sync 做完整同步"
+        commands = "；".join(
+            f"guiju sync --source {s['source']}" for s in incomplete
+        )
+        return f"存在未完整源（{detail}）；目录年龄不可用，请运行 {commands} 做完整同步"
     if not ages_known:
-        missing = ", ".join(s["source"] for s in sources if s["age_days"] is None)
-        return f"存在同步时间未知的源（{missing}）；目录年龄不可用，运行 guiju sync"
+        missing_sources = [s for s in sources if s["age_days"] is None]
+        missing = ", ".join(s["source"] for s in missing_sources)
+        commands = "；".join(
+            f"guiju sync --source {s['source']}" for s in missing_sources
+        )
+        return f"存在同步时间未知的源（{missing}）；目录年龄不可用，请运行 {commands}"
     if age_days is not None and age_days > MAX_AGE_DAYS:
-        return f"目录已 {age_days:.1f} 天未更新：guiju sync（增量约 3 秒 / 2 个请求）"
+        commands = "；".join(
+            f"guiju sync --source {s['source']}" for s in sources
+        )
+        return (
+            f"目录已 {age_days:.1f} 天未更新：请运行 {commands}"
+            "（增量通常几秒；上海文档源会扫全量）"
+        )
     return ""
 
 
@@ -97,6 +109,7 @@ def build_status(
         "currency_endpoint": _endpoint_of(cur),
         "probe": store.probe_counts(),
         "announcements": st["announcements"],
+        "documents": st["documents"],
         "editions": st["editions"],
         "mentions": st["mentions"],
         "scanned": st["scanned"],

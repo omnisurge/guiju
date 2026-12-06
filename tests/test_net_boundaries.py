@@ -10,6 +10,64 @@ ROOT = Path(__file__).resolve().parents[1]
 BANNED = {"urllib.request", "urllib.error", "http.client", "ssl"}
 NET_ONLY_CALLS = {"urlopen", "build_opener", "HTTPConnection", "HTTPSConnection", "create_connection"}
 
+BANNED_ROOTS = {"urllib.request", "urllib.error", "http.client", "ssl"}
+DYNAMIC_IMPORT_CALLS = {"__import__", "import_module"}
+
+
+def _dynamic_import_aliases(tree: ast.AST) -> set[str]:
+    """动态导入函数的本地别名：`from importlib import import_module as im` / `imp = __import__`。"""
+    aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "") == "importlib":
+            for alias in node.names:
+                if alias.name == "import_module":
+                    aliases.add(alias.asname or alias.name)
+        elif isinstance(node, ast.Assign):
+            value = node.value
+            dynamic = (isinstance(value, ast.Name) and value.id in DYNAMIC_IMPORT_CALLS) or (
+                isinstance(value, ast.Attribute) and value.attr == "import_module"
+            )
+            if dynamic:
+                aliases.update(t.id for t in node.targets if isinstance(t, ast.Name))
+    return aliases
+
+
+def import_violations(tree: ast.AST) -> list[tuple[int, str]]:
+    """返回「出站能力」导入违规：(行号, 名称)。
+
+    覆盖三种绕过：子模块导入、from ... import 别名、字符串动态导入。
+    `urllib.parse` 与 `http.server`（MCP 服务端）不在黑名单。
+    """
+    bad: list[tuple[int, str]] = []
+    aliases = _dynamic_import_aliases(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in BANNED_ROOTS or alias.name in ("urllib", "http"):
+                    bad.append((node.lineno, alias.name))
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module in BANNED_ROOTS:
+                bad.append((node.lineno, module))
+            elif module in ("urllib", "http"):
+                for alias in node.names:
+                    if (module == "urllib" and alias.name in ("request", "error")) or (
+                        module == "http" and alias.name == "client"
+                    ):
+                        bad.append((node.lineno, f"{module}.{alias.name}"))
+        elif isinstance(node, ast.Call):
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if (name in DYNAMIC_IMPORT_CALLS or name in aliases) and node.args:
+                first = node.args[0]
+                if (
+                    isinstance(first, ast.Constant)
+                    and isinstance(first.value, str)
+                    and (first.value in BANNED_ROOTS or first.value == "urllib")
+                ):
+                    bad.append((node.lineno, first.value))
+    return bad
+
 
 def _files():
     return [p for p in (ROOT / "guiju").rglob("*.py") if "__pycache__" not in p.parts]
@@ -113,6 +171,39 @@ class NetBoundaryTest(unittest.TestCase):
                     if name in NET_ONLY_CALLS:
                         bad.append(f"{rel}:{node.lineno}:{name}")
         self.assertEqual(bad, [])
+
+    def test_banned_transport_import_aliases(self):
+        """别名/动态导入也算出站能力：from urllib import request 后 fetch=request.urlopen 必须拦下。"""
+
+        class _Detector(unittest.TestCase):
+            def runTest(self):
+                pass
+
+        bad = []
+        for path in _files():
+            rel = str(path.relative_to(ROOT))
+            if rel.startswith("guiju/net/"):
+                continue
+            for lineno, name in import_violations(ast.parse(path.read_text("utf-8"))):
+                bad.append(f"{rel}:{lineno}:{name}")
+        self.assertEqual(bad, [])
+
+    def test_alias_detector_has_teeth(self):
+        """反例回归：检测器必须真的识别别名与动态导入，不能只匹配字面 import。"""
+        cases = (
+            "from urllib import request\nfetch = request.urlopen\nfetch('x')\n",
+            "import urllib.request as req\nreq.urlopen('x')\n",
+            "import urllib\nurllib.request.urlopen('x')\n",
+            "import importlib\nimportlib.import_module('urllib.request')\n",
+            "from importlib import import_module as im\nim('urllib.request')\n",
+            "imp = __import__\nimp('urllib.request')\n",
+        )
+        for source in cases:
+            with self.subTest(source=source):
+                self.assertTrue(import_violations(ast.parse(source)), source)
+        for source in ("import urllib.parse\n", "from http.server import BaseHTTPRequestHandler\n"):
+            with self.subTest(source=source):
+                self.assertFalse(import_violations(ast.parse(source)), source)
 
     def test_duplicate_private_implementations_are_gone(self):
         banned_defs = {"_last_call", "_throttle", "_check_url", "_detect_block", "_GuardedRedirect", "_MetadataRedirect"}

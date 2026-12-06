@@ -215,6 +215,7 @@ def run(store: Store, args: argparse.Namespace) -> int:
             "url": ann["url"],
             "availability": state(ann["published_on"]).value,
             "availability_note": availability_note(state(ann["published_on"]), ann["published_on"]),
+            "documents": store.documents_for(int(ann["id"])),
         },
         "via": target["via"] if target else None,
         "code": target["code_display"] if target else None,
@@ -270,7 +271,11 @@ def run(store: Store, args: argparse.Namespace) -> int:
                 f"　{r.name}" + (f"　实施 {r.implement_date}" if r.implement_date else "") + rep
             )
         if ann is not None:
-            render.out(f"本地公告：#{ann['id']} {ann['doc_name']}（{ann['published_on']}）")
+            docs = payload["announcement"].get("documents") or []
+            suffix = f" · {len(docs)} 份文档" if len(docs) > 1 else ""
+            render.out(
+                f"本地公告：#{ann['id']} {ann['doc_name']}（{ann['published_on']}）{suffix}"
+            )
             render.out(f"  {payload['announcement']['availability_note']}")
         elif error is not None:
             render.out(f"本地未定位：{getattr(error, 'message', str(error))}")

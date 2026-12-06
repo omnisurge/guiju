@@ -1,0 +1,161 @@
+{
+  "schema": 1,
+  "budget": {
+    "total_bytes": 8000,
+    "files": {
+      "AGENTS.md": 4096
+    }
+  },
+  "blocks": [
+    {
+      "id": "agents-01",
+      "file": "AGENTS.md",
+      "sha256": "171f0b0de9de9840c8b64ccb19ede5240081a147d10961505566640c0b4d72a7",
+      "excerpt": "> 调用 `guiju` 查规范 / 取正文 / 出引用串的消费方 agent 请读 [docs/AGENT-USAGE.md](docs/AGENT-USAGE.md)；修改本仓、审查或发版前读本文件，流程细节见 [CONTRIBUTIN",
+      "kind": "judgment",
+      "why_not_gate": "读者分流是信息性说明：测试无法判断某个 agent 是否走错入口。",
+      "ablation": "policy"
+    },
+    {
+      "id": "agents-02",
+      "file": "AGENTS.md",
+      "sha256": "35a471456a0dede1ca6076b56ec56acf1dc59a9a7009fd1a536a2212ed2b0c55",
+      "excerpt": "- **只搬运政府主动公开正文**：出站白名单、逐跳重定向、限速与验证码熔断都属于 `guiju/net/` 的合规边界，不得放宽或绕过（门禁：`tests/test_net_boundaries.py`、`tests/test_guard",
+      "kind": "gate",
+      "enforced_by": [
+        "tests/test_net_boundaries.py::NetBoundaryTest",
+        "tests/test_guard.py::WhitelistTest",
+        "tests/test_net_body.py::ThrottleTest"
+      ]
+    },
+    {
+      "id": "agents-03",
+      "file": "AGENTS.md",
+      "sha256": "11ad7b5d9cb5d583d5f2196d3db6fd164aab5cecdd9e7cd4f0a03df774392fb8",
+      "excerpt": "- **标准图集只碰元数据**：严禁下载图集 PDF 正文；`pull`、`cite` 与 MCP `announcement` 必须显式拒绝图集（门禁：`tests/test_atlas_cli.py`、`tests/test_mcp.p",
+      "kind": "gate",
+      "enforced_by": [
+        "tests/test_atlas_cli.py::AtlasResolveWhichPullBoundariesTest",
+        "tests/test_mcp.py::AtlasMcpSupportTest"
+      ]
+    },
+    {
+      "id": "agents-04",
+      "file": "AGENTS.md",
+      "sha256": "131a93acd84e4f5d6bc0a1012d3e9ee455e4488eab516487cae8065cadd0bb14",
+      "excerpt": "- **运行时零第三方依赖**：不得往 `pyproject.toml` 的 `dependencies` 加包（门禁：`tests/test_hygiene.py`）。",
+      "kind": "gate",
+      "enforced_by": [
+        "tests/test_hygiene.py::AgentAssetsHygieneTest::test_no_install_time_hooks_or_runtime_dependencies"
+      ]
+    },
+    {
+      "id": "agents-05",
+      "file": "AGENTS.md",
+      "sha256": "adf28a279da72de093ce934cb007c00fab78c4c4a7b82136e16dc19b1136bd5e",
+      "excerpt": "- **数据库零迁移**：`SCHEMA_VERSION` 保持 2（门禁：`tests/test_agent_text.py`）。",
+      "kind": "gate",
+      "enforced_by": [
+        "tests/test_agent_text.py::DocFactTest::test_schema_version_frozen"
+      ]
+    },
+    {
+      "id": "agents-06",
+      "file": "AGENTS.md",
+      "sha256": "e90b6626f4dc6cef3bec55e8ed43b43bf318df05bd97e0f34bd25a2c05ec189e",
+      "excerpt": "- **契约面冻结**：退出码表与 MCP 工具集记录在 `docs/contract-surfaces.json`；改动前先立 `docs/adr/NNNN-*.md`，再更新授权指针（门禁：`tests/test_agent_text.",
+      "kind": "gate",
+      "enforced_by": [
+        "tests/test_agent_text.py::ContractSurfaceTest"
+      ]
+    },
+    {
+      "id": "agents-07",
+      "file": "AGENTS.md",
+      "sha256": "79bb6767a3300fd475c042fe3cddf0d124f5b1870649146ad20991865315f2ab",
+      "excerpt": "- **ADR 编号**：新增 ADR 前先看 `docs/adr/README.md` 的编号与状态规则（编号唯一、索引登记由 `tests/test_agent_text.py` 锁定）。",
+      "kind": "gate",
+      "enforced_by": [
+        "tests/test_agent_text.py::AdrTest::test_adr_numbers_unique_and_indexed"
+      ]
+    },
+    {
+      "id": "agents-08",
+      "file": "AGENTS.md",
+      "sha256": "e3ee90404f7c4223da5b1c6b191ca8fce4cd08e255928105639da97a202b6a87",
+      "excerpt": "- `ruff check .`",
+      "kind": "gate",
+      "enforced_by": [
+        "scripts/ci.sh"
+      ]
+    },
+    {
+      "id": "agents-09",
+      "file": "AGENTS.md",
+      "sha256": "1f3761b41eb8f867f533e8b78d187ffb4aab0d68f649dd968629711259a33e87",
+      "excerpt": "- `python3 -m unittest discover -s tests -t .`（CI 覆盖 Python 3.10/3.12/3.13）",
+      "kind": "gate",
+      "enforced_by": [
+        ".github/workflows/ci.yml"
+      ]
+    },
+    {
+      "id": "agents-10",
+      "file": "AGENTS.md",
+      "sha256": "43dde2eeb3f9e45b79d95bbe9dae31580d787ee79e4a93d81a8d9612efc3a60a",
+      "excerpt": "- `GUIJU_CURRENCY=off bash scripts/ci.sh`",
+      "kind": "gate",
+      "enforced_by": [
+        "scripts/ci.sh"
+      ]
+    },
+    {
+      "id": "agents-11",
+      "file": "AGENTS.md",
+      "sha256": "035afbec6b4c9c6e4a58943593da6e22fcc57534ab6adbe468ec7d724ff08057",
+      "excerpt": "- 联网验收 `python3 scripts/e2e.py` 只在发版前本机手动跑，不挂 push（门禁：`tests/test_hygiene.py`）。",
+      "kind": "gate",
+      "enforced_by": [
+        "tests/test_hygiene.py::OfflineGateTest::test_local_ci_never_runs_live_e2e"
+      ]
+    },
+    {
+      "id": "agents-12",
+      "file": "AGENTS.md",
+      "sha256": "d9e5e075716782310cfb9d2d0a9a8daab48b9abf5caef31bfc72030567fa3d02",
+      "excerpt": "- 发版冻结、跨模块/契约改动或 ADR 收口前，按 [red-team-review](.agents/skills/red-team-review/SKILL.md) 执行：每条缺陷给文件:行号与触发路径，举证不了就输出「通过」，禁止风",
+      "kind": "judgment",
+      "why_not_gate": "发版前是否做红队审查属于过程纪律；审查质量没有可机器判定的客观阈值。",
+      "ablation": "policy"
+    },
+    {
+      "id": "agents-13",
+      "file": "AGENTS.md",
+      "sha256": "03f9490c88c13a0ae3f7618c1af966921cf5e7bf106556dcf3fabb1faf98ace8",
+      "excerpt": "- 修复后对 diff 再做一轮轻量复查，直到输出「通过」。",
+      "kind": "judgment",
+      "why_not_gate": "复查看的是修复引入的新风险，无法用固定断言判定「复查是否到位」。",
+      "ablation": "policy"
+    },
+    {
+      "id": "agents-14",
+      "file": "AGENTS.md",
+      "sha256": "1f071fa7d38c3a9fdf3c6430415970fd499e039a512fe6fe33b1982fa5bf4fef",
+      "excerpt": "- `guiju/_version.py` 是唯一版本源；与 `CHANGELOG.md`、`README.md`、`HANDOFF.md`、`INSTALL.md`、`docs/ACCEPTANCE.md`、`docs/releases/",
+      "kind": "gate",
+      "enforced_by": [
+        "scripts/check-release.py",
+        "tests/test_hygiene.py::ReleaseVersionConstraintTest"
+      ]
+    },
+    {
+      "id": "agents-15",
+      "file": "AGENTS.md",
+      "sha256": "beaba885984dfb543c9ab7794ba0abd4611d2d82bbd3ae67e9c4f24c63660cf1",
+      "excerpt": "- **未经所有者明确授权**：禁止 `git push`、打 tag、删除分支、改 hk 生产环境或触碰 NAS。",
+      "kind": "judgment",
+      "why_not_gate": "授权边界取决于所有者意图，代码无法知道一次 push/tag 是否已获授权。",
+      "ablation": "policy"
+    }
+  ]
+}

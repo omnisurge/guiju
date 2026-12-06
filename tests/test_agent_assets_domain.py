@@ -243,10 +243,12 @@ class PackageAssetsAndSSOTTest(unittest.TestCase):
             AgentConflict("bad", reason="not_a_real_reason")
 
     def test_history_hashes_bundled_matches_current_and_strict_schema(self):
+        from guiju._version import __version__
+
         current = load_current_hashes()
         history = load_history_hashes()
-        self.assertIn("1.5.0", history)
-        self.assertEqual(history["1.5.0"], current)
+        self.assertIn(__version__, history)
+        self.assertEqual(history[__version__], current)
         # 确保原始 JSON 通过严格解析且不含重复键
         self.assertEqual(parse_history_hashes(read_history_hashes_json()), history)
 

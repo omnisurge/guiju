@@ -48,12 +48,21 @@ def crawl(
 
     seen 只按**唯一 URL** 累加。站点同一页重复条目、或分页参数失效返回重复页时，
     用重复条目凑够 total 会把缺口写成 complete；这里按唯一 URL 计数，宁可不完整。
+
+    ADR 0009：同一 URL 下若携带不同 doc_key 的文档（上海上下册/附录/分册），
+    这些行不是重复行，raw_seen 可以用于完整判定；没有文档身份的重复行仍不能凑 total。
     """
     src = registry()[source]
     page = 1
     new_total = 0
+    new_documents = 0
     seen = 0
+    raw_seen = 0
+    plain_duplicate_rows = 0
+    saw_duplicate_page = False
     seen_urls: set[str] = set()
+    ann_ids: dict[str, int] = {}
+    documents_by_url: dict[str, dict[str, dict]] = {}
     best_total: int | None = None
     quiet_pages = 0
     duplicate_pages = 0
@@ -63,6 +72,8 @@ def crawl(
 
     # 按源读完成水位；source_meta 已封装 mohurd 旧 catalog_complete=="1" 兼容。
     was_complete = store.source_meta(source)["complete"]
+    # 带文档的源不能靠"前两页 0 新增公告"提前收工：后页可能给旧公告补分册。
+    has_documents = bool(getattr(src, "has_documents", False))
 
     while True:
         items, page_total = src.catalog_page(page, page_size)
@@ -93,24 +104,59 @@ def crawl(
                 reason = "empty_page"
             break
 
+        if any(item.get("documents") for item in items):
+            has_documents = True
         fresh = 0
         page_seen = 0
+        page_new_docs = 0
         for item in items:
             url = item["url"]
-            if url not in seen_urls:
+            raw_seen += 1
+            is_new_url = url not in seen_urls
+            if is_new_url:
                 seen_urls.add(url)
                 seen += 1
                 page_seen += 1
-            name, category = _classify(src, item["title"])
-            _, is_new = store.upsert_announcement(
-                url, item["date"], item["title"], name, category
-            )
-            fresh += int(is_new)
+                name, category = _classify(src, item["title"])
+                ann_id, is_new = store.upsert_announcement(
+                    url, item["date"], item["title"], name, category
+                )
+                ann_ids[url] = ann_id
+                fresh += int(is_new)
+            else:
+                ann_id = ann_ids.get(url)
+                if ann_id is None:
+                    existing = store.get_ann_by_url(url)
+                    if existing is not None:
+                        ann_id = int(existing["id"])
+                        ann_ids[url] = ann_id
+
+            docs = item.get("documents") or []
+            new_doc_for_url = False
+            bucket = documents_by_url.setdefault(url, {})
+            if ann_id is not None:
+                for doc in docs:
+                    key = str(doc.get("doc_key") or "").strip()
+                    if not key:
+                        # 没有稳定身份的文档不能落库，也不能拿来证明完整。
+                        continue
+                    if key not in bucket:
+                        bucket[key] = doc
+                        new_doc_for_url = True
+                    _, is_new_doc = store.upsert_document(ann_id, doc)
+                    new_documents += int(is_new_doc)
+            if new_doc_for_url:
+                page_new_docs += 1
+            elif not is_new_url:
+                plain_duplicate_rows += 1
         store.commit()
         new_total += fresh
 
-        duplicate = page_seen == 0
+        # 只有"没有新 URL 且没有新文档"才是真正的重复页；同一 URL 下的
+        # 新分册仍是进展，不能把 549 行里的有效文档行误判成重复页。
+        duplicate = page_seen == 0 and page_new_docs == 0
         if duplicate:
+            saw_duplicate_page = True
             duplicate_pages += 1
         else:
             unique_pages += 1
@@ -135,13 +181,23 @@ def crawl(
                 complete = False
                 reason = "duplicate_page"
                 break
-        elif was_complete and quiet_pages >= 2:
+        elif was_complete and quiet_pages >= 2 and not has_documents:
             complete = True
             reason = "previous_complete"
             break
         elif best_total is not None and seen >= best_total:
             complete = True
             reason = "seen_ge_total"
+            break
+        elif (
+            best_total is not None
+            and raw_seen >= best_total
+            and not saw_duplicate_page
+            and plain_duplicate_rows == 0
+        ):
+            # 上海 549 行 / 537 唯一 URL：重复 URL 都是不同文档时，行数才是完整证据。
+            complete = True
+            reason = "seen_rows_ge_total"
             break
 
         if unique_pages >= MAX_PAGES:
@@ -152,6 +208,16 @@ def crawl(
         page += 1
 
     if complete and not truncated:
+        # 只有真正看完全部原始行才允许回收旧文档。previous_complete 是增量
+        # 提前收工（只扫了前两页），此时替换会删掉后面没扫到的分册。
+        full_rows = best_total is not None and raw_seen >= best_total
+        if full_rows:
+            store.set_meta(f"sync:{source}:unique", str(seen))
+            for url, docs in documents_by_url.items():
+                ann_id = ann_ids.get(url)
+                if ann_id is not None:
+                    # 空集合也要替换：完整抓取证明该公告当前没有文档，旧行应回收。
+                    store.replace_documents(ann_id, list(docs.values()))
         stamp = now()
         store.set_meta(f"sync:{source}:complete", "1")
         store.set_meta(f"sync:{source}:reason", reason)
@@ -165,6 +231,8 @@ def crawl(
         store.set_meta(f"sync:{source}:reason", reason)
     store.set_meta(f"sync:{source}:total", "" if best_total is None else str(best_total))
     store.set_meta(f"sync:{source}:seen", str(seen))
+    store.set_meta(f"sync:{source}:rows", str(raw_seen))
+    store.set_meta(f"sync:{source}:documents", str(store.count_documents(source)))
     if source == "mohurd":
         store.set_meta(
             "catalog_total", str(best_total if best_total is not None else store.count_announcements())
@@ -173,7 +241,10 @@ def crawl(
     return {
         "source": source,
         "new": new_total,
+        "new_documents": new_documents,
         "scanned": seen,
+        "rows_seen": raw_seen,
+        "documents": store.count_documents(source),
         "total_reported": best_total,
         "total_in_db": store.count_announcements(),
         "latest_published_on": store.max_published_on(),

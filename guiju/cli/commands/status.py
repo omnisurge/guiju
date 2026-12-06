@@ -27,15 +27,29 @@ def run(store: Store, args: argparse.Namespace) -> int:
     if not render.is_json():
         render.out(f"库：{payload['db']}（schema v{payload['schema_version']}）")
         render.out(
-            f"公告 {payload['announcements']} 条 · 版本 {payload['editions']} 个 · "
-            f"提及 {payload['mentions']} 处"
+            f"公告 {payload['announcements']} 条 · 文档 {payload['documents']} 份 · "
+            f"版本 {payload['editions']} 个 · 提及 {payload['mentions']} 处"
         )
         render.out(f"同步于 {payload['synced_at'] or '尚未同步'}")
         for meta in payload["sources"]:
             total = "?" if meta["total"] is None else meta["total"]
             seen = "?" if meta["seen"] is None else meta["seen"]
+            documents = meta.get("documents") or 0
+            unique = meta.get("unique")
+            coverage = unique if isinstance(unique, int) else seen
             state = "完整" if meta["complete"] else f"不完整（{meta['reason'] or '未知'}）"
-            render.out(f"  {meta['source']}：{state} {seen}/{total}")
+            if documents and (documents != total or coverage != total):
+                render.out(f"  {meta['source']}：{state} {coverage} 编号 / {documents} 文档")
+            elif (
+                meta["complete"]
+                and isinstance(total, int)
+                and isinstance(seen, int)
+                and seen < total
+            ):
+                # previous_complete 只扫了增量页；目录仍是完整的，别把本次扫描数当缺口。
+                render.out(f"  {meta['source']}：完整（目录 {total} 条，本次扫描 {seen} 条）")
+            else:
+                render.out(f"  {meta['source']}：{state} {seen}/{total}")
         render.out(
             f"时效服务：{payload['currency_source']}　请求台账：{payload['probe'] or '无'}"
         )

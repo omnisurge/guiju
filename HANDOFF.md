@@ -1,7 +1,7 @@
 # 规矩 guiju — 交接文档
 
 > 一句话：从官方站点取工程建设标准的**目录 + 正文 + 引用串 + 现行状态**，只搬运与校验，不生产内容。
-> 状态：**v1.5.0 已发布**（2026-11-27；tag v1.5.0，发布提交为 tag 指向的发布提交；发版记录 [docs/audit/release-1.5.0-20261127.md](docs/audit/release-1.5.0-20261127.md)）。单测 **1318 项**、Python 3.10/3.13 与本地 CI 全绿；完整联网 e2e 39/39；发布页 https://github.com/omnisurge/guiju/releases/tag/v1.5.0。
+> 状态：**v1.6.0 已发布**（2026-12-06；tag v1.6.0，发布提交为 tag 指向的发布提交；发版记录 [docs/audit/release-1.6.0-20261206.md](docs/audit/release-1.6.0-20261206.md)）。单测 **1357 项**、Python 3.10/3.13 与本地 CI 全绿；完整联网 e2e 39/39；发布页 https://github.com/omnisurge/guiju/releases/tag/v1.6.0。
 > 本文件包含版本历史记录；历史行中的 cmd/mcp、NAS spec-currency 是当时事实，不代表当前运行形态。当前形态见 [docs/README.md](docs/README.md)。
 > ADR 0001–0008 均已关闭（v1.5.0 开发/使用态约束与技能解耦及跨 Harness 分发见 [docs/adr/0008-agent-skills-and-usage-decoupling.md](docs/adr/0008-agent-skills-and-usage-decoupling.md)，索引见 [docs/adr/README.md](docs/adr/README.md)）；当前时效只使用 **native**，`GUIJU_CURRENCY` 只认 `native[:off|dir]` / `off`；hk `guiju-mcp` 已部署 1.5.0（2026-11-27 20:25:04 CST 升级并完成 `1.5.0 ↔ 1.4.0` 真实 systemd 回退/再部署、MCP `initialize.instructions` 与 5 工具点查，`/var/lib/guiju/catalog.db` 与 `atlas-catalog.json` 保持原样），NAS spec-currency 已于 2026-11-01 停用（历史事实，本项目不依赖 NAS）。
 
@@ -62,7 +62,7 @@ guiju agent install --json       # 显式安装/认领或平滑升级 .agents/sk
 ### 住建部侧（一期踩出来的）
 
 1. **诚实 UA 完全可用**：`guiju/<版本> (compliance-aware; official code fetcher)`。**不要伪装浏览器**。
-2. **目录全量 = 3255 条 / 33 页**（`pageSize=100`）；单页渲染上限 99 条**不丢数据**。
+2. **目录全量按上游分页拉取**（`pageSize=100`；页数与条数随上游变动，以 `guiju status` 为准）；单页渲染上限 99 条**不丢数据**。
 3. **列表接口**：`queryData` 必须正好六项，多传 `editType` 返回空；`pageNo` 要放进 `paramJson`。
 4. **条目日期在链接之后**（`<span class="date-info">`），不是 `<li>` 属性。
 5. **UA 必须纯 ASCII**（HTTP 头 latin-1）。
@@ -83,7 +83,7 @@ guiju agent install --json       # 显式安装/认领或平滑升级 .agents/sk
 
 15. **`std.samr.gov.cn` 只能按名称查**：`searchText=55037` / `GB 55037` 全 0 条，`stdCode` 参数被忽略；字段里没有任何文件链接。
 16. **`openstd.samr.gov.cn` 对普通 GET 一律 0 条结果**（标题就写着"全文阅读"，在线阅读不算下载）。
-17. **多源仲裁暂无战场**：两源标准体系互斥（上海 942 条全是地方标准前缀；住建部 3255 条公告无备案/地方标准字样）。真正存在的是"同名不同编号"（19 条完全同名）——版本迭代走自动定版，跨体系同名仍 `exit 32`。
+17. **多源仲裁暂无战场**：两源标准体系互斥（上海源全是地方标准前缀；住建部公告无备案/地方标准字样）。真正存在的是"同名不同编号"——版本迭代走自动定版，跨体系同名仍 `exit 32`。
 
 ### 时效与配置（0.12–0.14）
 
@@ -152,7 +152,7 @@ JTG             → Fallback( csres → jtst )
 | 项 | 值 |
 |---|---|
 | 本机 | macOS；`guiju` 经 `uv tool install --editable` 装在 `~/.local/bin`（editable 安装，实测 `guiju --version` 为 `guiju 1.5.0`） |
-| 数据 | `~/.guiju/catalog.db`（3257 条公告）+ `library/`（内容寻址 PDF）+ `atlas-catalog.json`（只读图集目录）+ `agent-receipts.json`（受管技能收据） |
+| 数据 | `~/.guiju/catalog.db`（公告数量随上游变动）+ `library/`（内容寻址 PDF）+ `atlas-catalog.json`（只读图集目录）+ `agent-receipts.json`（受管技能收据） |
 | 时效服务 | native 路由直连各部委站（GUIJU_CURRENCY 默认即 native；旧 NAS `…:18083/mcp` 的 spec-currency 已退役，2026-11-13） |
 | spec-currency 源码 | `~/Development/spec-currency`（Go 1.26），**已退役归档**；guiju 内不再消费 |
 | 合并后部署 | 香港服务器 `hk`（38.76.165.16），供外网使用；本机不再常驻服务 |

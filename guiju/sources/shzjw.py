@@ -113,6 +113,11 @@ def find(ref: str, *, prefer_exact: bool = True) -> list[dict]:
     return core.find(ref, searcher=search, prefer_exact=prefer_exact)
 
 
+def find_documents(ref: str) -> list[dict]:
+    """pull 专用：返回同一编号下的全部文档，不按编号折叠。"""
+    return core.find_documents(ref, searcher=search)
+
+
 def download_to(
     file_url: str,
     part_path: str,
@@ -169,11 +174,14 @@ def catalog_page(page_no: int, page_size: int = 100) -> tuple[list[dict], int]:
     records, total = core.parse_page(payload)
     items = []
     for rec in records:
+        # 源记录用 name，文档表统一叫 title；同步落库不能丢标题。
+        doc = dict(rec, source="shzjw", title=rec["name"] or rec["code"])
         items.append(
             {
                 "date": rec["published_on"],
                 "url": rec["page_url"],
                 "title": rec["name"] or rec["code"],
+                "documents": [doc],
             }
         )
     return items, total
@@ -183,9 +191,11 @@ class Shzjw:
     id = "shzjw"
     display_name = "上海市工程建设标准"
     api_mode = True     # pull 走"检索 + 直连下载"，没有公告页可抓
+    has_documents = True  # 同一编号可能带上下册/附录/分册，增量同步不能两页早停
 
     catalog_page = staticmethod(catalog_page)
     find = staticmethod(find)
+    find_documents = staticmethod(find_documents)
     search = staticmethod(search)
     download = staticmethod(download)
     download_to = staticmethod(download_to)

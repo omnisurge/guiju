@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 import urllib.parse
 from collections.abc import Callable
 
@@ -46,6 +47,41 @@ def download_url(file_id: str) -> str:
     return f"{BASE}api/files/webDownload?fileId={file_id}"
 
 
+def _document_shape(code: str, name: str, file_id: str | None) -> tuple[str, str, str | None]:
+    """从源站名称提取分册角色；身份优先文件号，缺失时用编号+名称兜底。
+
+    只做可解释的机械识别：上册/下册、末尾（1）/（2）、附录、局部修订。
+    识别不出时留空/main，不猜测哪一份是"主文档"。
+    """
+    part = ""
+    match = re.search(r"[（(](\d+)[）)]\s*$", name)
+    if "上册" in name:
+        part = "上册"
+    elif "下册" in name:
+        part = "下册"
+    elif match:
+        part = match.group(1)
+    elif re.search(r"附录\s*$", name):
+        part = "附录"
+    elif "局部修订" in name:
+        part = "局部修订"
+    if part in ("上册", "下册") or part.isdigit():
+        role = "part"
+    elif part == "附录":
+        role = "appendix"
+    elif part == "局部修订":
+        role = "revision"
+    else:
+        role = "main"
+    if file_id:
+        doc_key = f"file:{file_id}"
+    elif code or name:
+        doc_key = f"name:{normalize_code(code)}|{name}" if code else f"name:{name}"
+    else:
+        doc_key = None
+    return part, role, doc_key
+
+
 def record(
     row: dict, *, abolished: bool | None = None, standard_type: int | None = None
 ) -> dict:
@@ -74,6 +110,7 @@ def record(
     # 站点自己分栏；废止栏即使缺少行级标记也不能变成现行。
     is_abolished = abolished is True or bool(row.get("abolishTime")) or row.get("isAbolish") is True
     is_design = row_type in (1, "1") if row_type is not None else standard_type == 1
+    part, role, doc_key = _document_shape(code, name, fid)
     return {
         "code": code,
         "code_key": normalize_code(code) if code else None,
@@ -87,6 +124,9 @@ def record(
         "download_url": download_url(fid) if fid else None,
         "page_url": f"{PAGE}?keyword={urllib.parse.quote(code or name)}",
         "editor": (row.get("editorUnitName") or "").strip(),
+        "part": part,
+        "role": role,
+        "doc_key": doc_key,
     }
 
 
@@ -194,6 +234,42 @@ def find(
         for stype in types:
             hits.extend(searcher(ref, abolished=True, standard_type=stype))
     return _rank(hits, ref, limit=limit, prefer_exact=prefer_exact)
+
+
+def find_documents(
+    ref: str,
+    *,
+    searcher: Callable[..., list[dict]],
+    limit: int = 100,
+) -> list[dict]:
+    """按编号/名称返回全部文档，不按编号折叠。
+
+    pull 需要看到同一编号下的上下册/附录/分册；精确编号或精确名称命中时
+    只保留该精确集合，否则保留本次检索到的全部文档候选（最多 limit 份）。
+    """
+    types = [1, 0] if _design_first(ref) else [0, 1]
+    hits: list[dict] = []
+    for stype in types:
+        hits.extend(searcher(ref, standard_type=stype))
+        if _exact(hits, ref):
+            break
+    if not _exact(hits, ref):
+        for stype in types:
+            hits.extend(searcher(ref, abolished=True, standard_type=stype))
+    pool = _exact(hits, ref) or hits
+    seen: set[str] = set()
+    docs: list[dict] = []
+    for rec in pool:
+        key = rec.get("doc_key") or (
+            f"name:{normalize_code(rec['code_key'])}|{rec['name']}"
+            if rec.get("code_key")
+            else f"name:{rec.get('name') or ''}"
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        docs.append(rec)
+    return docs[:limit]
 
 
 def _exact(hits: list[dict], ref: str) -> list[dict]:

@@ -1,5 +1,13 @@
 # 变更记录
 
+## 1.6.0 — 2026-12-06（1.6.0 正式发布）
+
+- **消费方契约四处纠偏（`contract.md`）**：`catalog` 字段改述为「除 `guiju agent`、全局 `--version`/无子命令与目录装配前的用法错误外」（这些路径不读目录库）；失败体注明 argparse 用法错误（exit 2、无 JSON）为唯一例外；MCP 边界改为「不写业务数据，首次缺库只建空 schema」；`32` 补充「同一公告多份文档（上下册/附件）」场景。只改文本、行为不变；发版时必须从 `v1.5.0` tag 重新派生并恢复 `history_hashes.json` 的 1.5.0 条目，再为新版本追加条目（当前工作树条目是开发期临时值）。
+- **智能体文本治理与盲法消融实验（shishan）**：把面向智能体的非结构化文本逐条分类为复述/可机械化/判断，新增 `tests/test_agent_text.py`（指针、单源事实、指令登记、契约面冻结、ADR 编号）、`docs/contract-surfaces.json`、`docs/agent-instructions.json`，加固出站边界别名检测与 CI 注释伪造防护；删除 `docs/ARCHITECTURE.md` 中复述代码的目录树/DDL/命令表/退出码表（-6,537 字节），`AGENTS.md` 2,833→2,125 字节、`CONTRIBUTING.md` 2,906→2,175 字节。18 次盲法消融运行按预注册规则裁决为条件 B（保留根指令与技能，外围架构文档不再作为智能体必读）；报告见 `docs/experiments/shishan/REPORT.md`。
+- **上海地标文档层（ADR 0009）**：新增 `document` 子表承载同一公告下的 549 份文档（上下册/附录/分册/局部修订），`announcement` 仍按编号保持一条；`pull --source shzjw` 命中多份文档时返回 `32` 候选，不再静默选第一份；同名多份可用 `--doc-key` 锁定候选，落盘与幂等按文档身份（`doc_key`/`file_id`）区分，避免第二份命中第一份缓存；完整同步按原始行数判定完整并替换文档集合，`status`/`search`/`which`/MCP `announcement` 暴露文档元数据；默认 `mohurd` 源命中上海公告时改为 `2` 用法错误并提示 `--source shzjw`。
+
+- **验证与分发**：Python 3.10.21 / 3.13.5 各 **1357 项单测**（`-W error::ResourceWarning`）通过；`ruff check .`、`scripts/ci.sh`、`check-release.py --docs-only/--artifacts` 全绿；完整联网 e2e **39/39**（日志 `/tmp/guiju-e2e-20261206-v160b.log`，SHA-256 `ecef55f36c748040b04893f6ed090a9641c88cf35dc2502bcb0a54890124f573`）；产物见 [docs/releases/v1.6.0.md](docs/releases/v1.6.0.md)。
+
 ## 1.5.0 — 2026-11-27（1.5.0 正式发布）
 
 - **开发态与使用态 Agent 约束/技能解耦（ADR 0008 / S0–S4）**：

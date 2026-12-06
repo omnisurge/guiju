@@ -29,6 +29,7 @@ def run(store: Store, args: argparse.Namespace) -> int:
             "name": h.entry["name"],
             "category": h.entry["category"],
             "codes": h.entry["codes"],
+            "documents": h.entry.get("documents") or [],
             "match": h.match,
             "score": h.score,
             "url": h.entry["url"],
@@ -57,7 +58,12 @@ def run(store: Store, args: argparse.Namespace) -> int:
         render.out(f"命中 {total} 条{tag}：")
         for r in results:
             code = r["codes"][0] if r["codes"] else "（未索引）"
-            render.out(f"  [{r['id']:>5}] {r['published_on']}  {code:<20} {(r['name'] or '')[:34]}")
+            docs = r.get("documents") or []
+            suffix = f" · {len(docs)} 份文档" if len(docs) > 1 else ""
+            render.out(
+                f"  [{r['id']:>5}] {r['published_on']}  {code:<20} "
+                f"{(r['name'] or '')[:34]}{suffix}"
+            )
         if total > len(results):
             render.out(f"  还有 {total - len(results)} 条，用 --all 或 --limit N 查看")
     return 0

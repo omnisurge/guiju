@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "note": "契约面快照：任何 sha256 变化都意味着产品契约变了——必须先新增 docs/adr/NNNN-*.md，再把 authorized_by 指向它并更新这里。",
+  "surfaces": {
+    "exit_table": {
+      "sha256": "c30a94ad9a0d58471b0751a4efabdb636e827266d5e3040107a774f5e73d8bce",
+      "exit_internal": 1,
+      "authorized_by": [
+        "docs/adr/0004-contract-first-hardening.md"
+      ],
+      "keyword": "退出码",
+      "what": "EXIT_TABLE 的 (码, 含义, 下一步) 全量快照 + internal 码"
+    },
+    "mcp_tools": {
+      "sha256": "49c691a307185c060747da8b8a1143960008d955050dc2820f3ec153138692fb",
+      "authorized_by": [
+        "docs/adr/0006-v1-3-0-architecture-and-mcp-purification.md"
+      ],
+      "keyword": "MCP",
+      "what": "MCP 工具名集合"
+    }
+  }
+}

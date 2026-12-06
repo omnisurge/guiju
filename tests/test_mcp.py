@@ -149,9 +149,12 @@ class McpProtocolTest(unittest.TestCase):
         self.assertEqual(init["result"]["protocolVersion"], "2024-11-05")
         self.assertEqual(init["result"]["serverInfo"]["name"], "guiju")
         instructions = init["result"]["instructions"]
+        base = load_mcp_instructions()
         self.assertTrue(instructions)
-        self.assertEqual(instructions, load_mcp_instructions())
-        self.assertIn(instructions, read_contract_markdown())
+        # 契约正文仍是唯一真源；MCP 只在末尾附加 CLI 正文下载指针。
+        self.assertTrue(instructions.startswith(base))
+        self.assertIn(base, read_contract_markdown())
+        self.assertIn("guiju pull", instructions)
         tools = self.call("tools/list")["result"]["tools"]
         self.assertEqual(
             [tool["name"] for tool in tools],

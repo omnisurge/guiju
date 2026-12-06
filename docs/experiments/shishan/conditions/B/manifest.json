@@ -1,0 +1,11 @@
+{
+  "name": "B",
+  "description": "仅领域指令：去掉架构叙事、ADR 语料、数据源与部署说明",
+  "delete": [
+    "docs/ARCHITECTURE.md",
+    "docs/adr",
+    "docs/sources.md",
+    "deploy/README.md"
+  ],
+  "overlay": null
+}

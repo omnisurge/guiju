@@ -57,6 +57,9 @@ class RecordTest(unittest.TestCase):
                 "download_url": f"{core.BASE}api/files/webDownload?fileId=fake-file-2007",
                 "page_url": f"{core.PAGE}?keyword=DG/TJ08-2007-2026",
                 "editor": "手构单位",
+                "part": "",
+                "role": "main",
+                "doc_key": "file:fake-file-2007",
             },
         )
         self.assertEqual(raw, before)
@@ -492,9 +495,18 @@ class SourceCompatibilityTest(unittest.TestCase):
             items, total = source.catalog_page(2)
         parse.assert_called_once_with(payload)
         self.assertEqual(total, 100)
-        self.assertEqual(items, [{
-            "date": "2026-01-01", "url": f"{core.PAGE}?keyword=DG/TJ08-1-2026", "title": "DG/TJ08-1-2026",
-        }])
+        self.assertEqual(set(items[0]), {"date", "url", "title", "documents"})
+        self.assertEqual(
+            {key: items[0][key] for key in ("date", "url", "title")},
+            {
+                "date": "2026-01-01",
+                "url": f"{core.PAGE}?keyword=DG/TJ08-1-2026",
+                "title": "DG/TJ08-1-2026",
+            },
+        )
+        self.assertEqual(len(items[0]["documents"]), 1)
+        self.assertEqual(items[0]["documents"][0]["doc_key"], "file:fake-file-1")
+        self.assertEqual(items[0]["documents"][0]["source"], "shzjw")
         post.assert_called_once_with(core.QUERY_URL, {
             "pageNum": 2, "pageSize": 100, "isAbolish": False, "standardType": 0,
             "condition": "", "publishStartDate": "", "publishEndDate": "",

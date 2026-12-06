@@ -12,14 +12,8 @@ scripts/ci.sh              # ruff + 单测 + 离线冒烟 + 入口自检
 - `pre-push` 会自动跑 `scripts/ci.sh`，**没过不推**；`SKIP_CI=1 git push` 可强制跳过（不建议）。
 - **不依赖 GitHub**：本地 CI 是判断"能不能提交"的唯一依据；GitHub 上的 `ci.yml` 只是同一套门的旁证。
 - 联网的端到端验收**不在 push 上跑**（不拿政府站点当压测对象），发版前手动跑：
-  `python3 scripts/e2e.py`（有时效服务 → 38 项；没有 → 23 项 + 1 组 SKIP）。
-- **托管 runner 跑不了这个验收**：实测 GitHub runner 解析 `www.mohurd.gov.cn` 会
-  `Temporary failure in name resolution`（跨境 DNS 限制）。`e2e-live.yml` 只是便利入口，
-  带站点预检、遇解析失败会直接说明"环境不合格，不是产品回归"；**权威执行始终在本机**。
-- 硬约束已写成测试（`tests/test_hygiene.py`）：CI 矩阵必须覆盖 `requires-python` 下限、
-  联网验收不得挂 push、`.gitignore` 必须挡住 `*.pdf`/`library/`/`*.db`、版本号与 CHANGELOG 同源。
-
-**运行时零第三方依赖**是有意为之（可分发性 + 合规审计）。不要为了省事往 `dependencies` 里加包。
+  `python3 scripts/e2e.py`（有时效服务 → 跑全量断言；没有 → 跳过编号定位类断言并在汇总里写明 SKIP）。
+- 托管 runner 解析不了政府站点（跨境 DNS），`e2e-live.yml` 只是便利入口，权威执行始终在本机。
 
 ## 分支与合并
 
@@ -44,7 +38,6 @@ scripts/ci.sh              # ruff + 单测 + 离线冒烟 + 入口自检
 3. `git tag -a vX.Y.Z -m "..."` + `gh release create`
 4. 破坏性变化（退出码、JSON 字段）用 `!` 标注，并在 CHANGELOG 顶部写迁移说明
 
-## 红线（不要加 override 开关）
+## 红线
 
-只抓 `*.gov.cn`、逐跳校验重定向、1.2s/请求限速、命中验证码即放弃、不伪造 UA。
-细节见 `README.md`「边界」与 `docs/AGENT-USAGE.md`「不要做的事」，开发与架构约束见 `AGENTS.md`。
+只在 `AGENTS.md` §1 与 `README.md`「边界」维护；不要新增绕过开关。

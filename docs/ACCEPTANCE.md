@@ -1,6 +1,6 @@
 # 验收记录
 
-> 最新发布验收：**v1.5.0（2026-11-27）** —— **1318 项单测**、完整联网 e2e **39/39**、本地 CI 全绿；tag 与发布产物见下。
+> 最新发布验收：**v1.6.0（2026-12-06）** —— **1357 项单测**、完整联网 e2e **39/39**、本地 CI 全绿；tag 与发布产物见下。
 > 上一发布：**v1.4.0（2026-11-27）**；更早 v1.3.0 / v1.2.0 / v1.2.0-alpha.* / v1.1.0 / v1.0.0 的验收记录保留作历史对照。
 > 默认时效为 **native**；hk 服务与消费者切换沿用 v1.0.0 验证，NAS spec-currency 已停用（文件保留可回退）。后续各版本记录保留作历史对照。
 >
@@ -8,6 +8,18 @@
 >
 > **按语（2026-11-09）**：本地归档注册表已撤销（artifact 表、`verify`/`provenance` 命令删除），
 > 正文归档归 kb-system，幂等靠文件名 sha256 指纹。下文中 verify/provenance 相关行属历史验收记录，不再适用。
+
+## v1.6.0（2026-12-06）
+
+| 项 | 值 |
+|---|---|
+| 代码基线 | `main`（标准文档层 ADR 0009 + shishan 智能体文本治理 + 消费方契约四处纠偏；发布 tag `v1.6.0` 指向最终发布提交） |
+| 版本 | `1.6.0`（发布 tag `v1.6.0`） |
+| 单测 | Python 3.10.21 / 3.13.5 **各 1357/1357 通过**（`-W error::ResourceWarning`）；`scripts/ci.sh` exit 0（含 ruff、docs-only、离线 e2e 4/4） |
+| 完整联网 e2e | `python3 scripts/e2e.py --require-currency` **39/39** 通过，exit 0（2026-12-06 实测；日志 `/tmp/guiju-e2e-20261206-v160b.log`，2,781 字节，SHA-256 `ecef55f36c748040b04893f6ed090a9641c88cf35dc2502bcb0a54890124f573`） |
+| 发布产物 | wheel `guiju-1.6.0-py3-none-any.whl` SHA-256 `18f215ceed74e8989dd638b8b7755782005190e11364f1161adf7445df4408a9`（261,422 字节）；sdist `guiju-1.6.0.tar.gz` SHA-256 `2ae6a892c28f41f30205ff20e3b39077c1c66e6ea12c35eba66611a585b00a52`（446,121 字节） |
+| 本地安装演练 | 临时 venv 安装 wheel：`guiju --version` = `guiju 1.6.0`，`guiju status --json` 离线可用 |
+| 发布页 | https://github.com/omnisurge/guiju/releases/tag/v1.6.0 |
 
 ## v1.5.0（2026-11-27）
 

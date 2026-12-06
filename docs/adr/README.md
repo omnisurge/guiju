@@ -1,6 +1,6 @@
 # guiju ADR 索引
 
-> 更新时间：2026-11-27
+> 更新时间：2026-12-06
 
 本目录只收 guiju 自己的 ADR。kb-system/ADR0048 不是本项目 ADR；它只作为外部 NAS 变更冻结约束被引用。
 
@@ -14,6 +14,8 @@
 | [0006](0006-v1-3-0-architecture-and-mcp-purification.md) | v1.3.0 架构收口、M4 观测闭环与 MCP 纯净化 | **已关闭（1.3.0 已于 2026-11-26 正式发布；D1–D6 为现行契约）** | S0–S6 已全部闭环：M4 观测、`guiju sources`、冗余清理、过渡门面退场、MCP 服务面纯净化、测试收敛及 hk 升级/真实回退演练完成 |
 | [0007](0007-atlas-currency-and-catalog.md) | 工程建设标准图集时效校验、完整目录索引与打包元数据治理 | **已关闭（1.4.0 已于 2026-11-27 正式发布；D1–D6 为现行契约）** | 对应 `docs/spec-1.4.0.md` S0–S4：接入国标电子书库（`chinabuilding`）只读图集有效期/替代链校验、`guiju atlas` / MCP `atlas_search`、PEP 639 打包修复 |
 | [0008](0008-agent-skills-and-usage-decoupling.md) | 开发态与使用态 Agent 约束/技能解耦及跨 Harness 分发 | **已关闭（1.5.0 已于 2026-11-27 正式发布；D1–D6 为现行契约）** | 对应 `docs/spec-1.5.0.md` S0–S4：双层净化守卫、`contract.md` 单一正文真源、`store/agent_receipts.py` 带外收据/`flock`、跨机认领与平滑升级、`EXIT_CONFLICT = 11`、显式 `guiju agent` 分发、MCP `initialize.instructions` 及 `hk` 升级/真实回退演练完成 |
+| [0009](0009-standard-documents-and-pull-routing.md) | 标准文档子表、分册消歧与默认源路由 | **已接受（2026-12-06 实施；未发版）** | 上海 549 份文档/537 个编号的文档层、pull 多文档 32/同名 `--doc-key`、默认源错配 2、status/search/which/MCP 文档字段；`SCHEMA_VERSION` 保持 2 |
+| [0010](0010-agent-cli-discovery-via-mcp.md) | Agent 使用面：MCP 暴露 CLI 命令目录（A 方案） | **已接受（2026-12-06 决策；待实施）** | 新增 `guiju commands --json`、MCP `initialize.instructions` 决策表与只读 `guiju://cli/commands` resource；不代跑 CLI、不新增工具；B/C 暂不做 |
 
 ## 规则
 

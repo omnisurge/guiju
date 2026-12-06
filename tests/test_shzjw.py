@@ -86,6 +86,7 @@ class PullApiModeTest(unittest.TestCase):
         )
         with (
             mock.patch.object(shzjw.SOURCE, "find", return_value=[rec]),
+            mock.patch.object(shzjw.SOURCE, "find_documents", return_value=[rec]),
             mock.patch.object(shzjw.SOURCE, "download_to", side_effect=self._fake_download(None)),
         ):
             code, payload = self._run("pull", "--source", "shzjw", "DG/TJ08-2007", "--db",
@@ -100,6 +101,7 @@ class PullApiModeTest(unittest.TestCase):
         # 幂等：第二条命令不再下载
         with (
             mock.patch.object(shzjw.SOURCE, "find", return_value=[rec]),
+            mock.patch.object(shzjw.SOURCE, "find_documents", return_value=[rec]),
             mock.patch.object(shzjw.SOURCE, "download_to", side_effect=AssertionError("不该重下")),
         ):
             code2, payload2 = self._run("pull", "--source", "shzjw", "DG/TJ08-2007",
@@ -108,7 +110,10 @@ class PullApiModeTest(unittest.TestCase):
         self.assertTrue(payload2.get("already"))
 
     def test_no_hit_is_31(self):
-        with mock.patch.object(shzjw.SOURCE, "find", return_value=[]):
+        with (
+            mock.patch.object(shzjw.SOURCE, "find", return_value=[]),
+            mock.patch.object(shzjw.SOURCE, "find_documents", return_value=[]),
+        ):
             code, payload = self._run("pull", "--source", "shzjw", "DG/TJ08-9999",
                                       "--db", str(self.home / "catalog.db"))
         self.assertEqual(code, 31)
@@ -121,7 +126,10 @@ class PullApiModeTest(unittest.TestCase):
             _record({"standardNumber": "DG/TJ08-2-2020", "standardProjectName": "乙",
                      "standardFileId": "b"}),
         ]
-        with mock.patch.object(shzjw.SOURCE, "find", return_value=rows):
+        with (
+            mock.patch.object(shzjw.SOURCE, "find", return_value=rows),
+            mock.patch.object(shzjw.SOURCE, "find_documents", return_value=rows),
+        ):
             code, payload = self._run("pull", "--source", "shzjw", "DG/TJ08",
                                       "--db", str(self.home / "catalog.db"))
         self.assertEqual(code, 32)

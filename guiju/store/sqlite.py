@@ -21,6 +21,27 @@ from ..errors import NeedsHuman, SourceUnreachable
 SCHEMA_VERSION = 2
 _SCHEMA_FILE = Path(__file__).with_name("schema.sql")
 
+# 纯加法表：已有 v2 库由 _ensure_additions 补建，不升 schema 版本。
+_DOCUMENT_DDL = """
+CREATE TABLE IF NOT EXISTS document (
+    id            INTEGER PRIMARY KEY,
+    ann_id        INTEGER NOT NULL REFERENCES announcement(id) ON DELETE CASCADE,
+    source        TEXT NOT NULL DEFAULT '',
+    doc_key       TEXT NOT NULL,
+    file_id       TEXT,
+    title         TEXT NOT NULL,
+    part          TEXT NOT NULL DEFAULT '',
+    role          TEXT NOT NULL DEFAULT 'main',
+    download_url  TEXT,
+    published_on  TEXT NOT NULL DEFAULT '',
+    implement_on  TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL DEFAULT 'current',
+    fetched_at    TEXT NOT NULL DEFAULT '',
+    UNIQUE(ann_id, doc_key)
+);
+CREATE INDEX IF NOT EXISTS idx_document_ann ON document(ann_id);
+"""
+
 
 def now() -> str:
     return datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
@@ -196,6 +217,10 @@ class Store:
             # 由调用方得到明确的只读写失败（CLI 映射 50）。
             return
         changed = False
+        # ADR 0009：document 是纯加法表；旧 v2 库补建空表，不重建、不升版本。
+        if not self._table_exists("document"):
+            self.db.executescript(_DOCUMENT_DDL)
+            changed = True
         # v1.2.0a4：mention 增加按公告的 confidence。老 v2 库只补列不动数据；
         # 旧行保持 NULL，读路径 COALESCE 回退 edition.confidence。
         if self._table_exists("mention") and not self._mention_has_confidence():
@@ -274,6 +299,90 @@ class Store:
         row = self.db.execute("SELECT MAX(published_on) d FROM announcement").fetchone()
         return row["d"] or ""
 
+    # ---------------------------------------------------------------- document
+    def upsert_document(self, ann_id: int, doc: dict[str, Any]) -> tuple[int, bool]:
+        """按 (ann_id, doc_key) 幂等写入一份正文文档；返回 (id, 是否新建)。
+
+        doc_key 由领域层决定（优先 file:<fileId>，无文件号时用名称兜底），
+        存储层只信任并持久化，不在这里重新推断身份。
+        """
+        key = str(doc.get("doc_key") or "").strip()
+        if not key:
+            raise ValueError("document.doc_key 不能为空")
+        # 同步源记录用 name、pull 用 title；两种形状都在这里归一。
+        title = str(doc.get("title") or doc.get("name") or doc.get("code") or "")
+        source = str(doc.get("source") or "")
+        file_id = doc.get("file_id")
+        part = str(doc.get("part") or "")
+        role = str(doc.get("role") or "main")
+        download_url = doc.get("download_url")
+        published_on = str(doc.get("published_on") or "")
+        implement_on = str(doc.get("implement_on") or "")
+        status = str(doc.get("status") or "current")
+        row = self.db.execute(
+            "SELECT id FROM document WHERE ann_id=? AND doc_key=?", (ann_id, key)
+        ).fetchone()
+        if row is not None:
+            self.db.execute(
+                "UPDATE document SET source=?, file_id=?, title=?, part=?, role=?,"
+                " download_url=?, published_on=?, implement_on=?, status=? WHERE id=?",
+                (
+                    source, file_id, title, part, role, download_url,
+                    published_on, implement_on, status, int(row["id"]),
+                ),
+            )
+            return int(row["id"]), False
+        cur = self.db.execute(
+            "INSERT INTO document(ann_id,source,doc_key,file_id,title,part,role,"
+            " download_url,published_on,implement_on,status,fetched_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                ann_id, source, key, file_id, title, part, role, download_url,
+                published_on, implement_on, status, now(),
+            ),
+        )
+        return int(cur.lastrowid or 0), True
+
+    def documents_for(self, ann_id: int) -> list[dict[str, Any]]:
+        """按公告读文档；旧只读库没有 document 表时返回空，不因缺表拒绝查询。"""
+        if not self._table_exists("document"):
+            return []
+        rows = self.db.execute(
+            "SELECT id, ann_id, source, doc_key, file_id, title, part, role,"
+            " download_url, published_on, implement_on, status, fetched_at"
+            " FROM document WHERE ann_id=? ORDER BY id",
+            (ann_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def count_documents(self, source: str | None = None) -> int:
+        if not self._table_exists("document"):
+            return 0
+        if source:
+            row = self.db.execute(
+                "SELECT COUNT(*) c FROM document WHERE source=?", (source,)
+            ).fetchone()
+        else:
+            row = self.db.execute("SELECT COUNT(*) c FROM document").fetchone()
+        return int(row["c"])
+
+    def count_document_announcements(self, source: str) -> int:
+        """一个源覆盖多少个公告（编号）；旧库缺表时返回 0。"""
+        if not self._table_exists("document"):
+            return 0
+        row = self.db.execute(
+            "SELECT COUNT(DISTINCT ann_id) c FROM document WHERE source=?", (source,)
+        ).fetchone()
+        return int(row["c"])
+
+    def replace_documents(self, ann_id: int, docs: list[dict[str, Any]]) -> None:
+        """完整同步后替换某公告的文档集合；调用方保证本次抓取完整。"""
+        if not self._table_exists("document"):
+            return
+        self.db.execute("DELETE FROM document WHERE ann_id=?", (ann_id,))
+        for doc in docs:
+            self.upsert_document(ann_id, doc)
+
     def catalog_entries(self) -> list[dict]:
         """把目录（含编号）读进内存供检索打分。数据量 3k 级，不值得建全文索引。"""
         anns = self.db.execute(
@@ -287,6 +396,22 @@ class Store:
             " ORDER BY m.role"
         ):
             codes.setdefault(int(row["ann_id"]), []).append(row["code_display"] or row["code_key"])
+        documents: dict[int, list[dict[str, Any]]] = {}
+        if self._table_exists("document"):
+            for row in self.db.execute(
+                "SELECT ann_id, doc_key, file_id, title, part, role, download_url,"
+                " published_on, status FROM document ORDER BY ann_id, id"
+            ):
+                documents.setdefault(int(row["ann_id"]), []).append({
+                    "doc_key": row["doc_key"],
+                    "file_id": row["file_id"],
+                    "title": row["title"],
+                    "part": row["part"],
+                    "role": row["role"],
+                    "download_url": row["download_url"],
+                    "published_on": row["published_on"],
+                    "status": row["status"],
+                })
         return [
             {
                 "id": int(a["id"]),
@@ -296,6 +421,7 @@ class Store:
                 "title": a["title"],
                 "category": a["category"],
                 "codes": codes.get(int(a["id"]), []),
+                "documents": documents.get(int(a["id"]), []),
             }
             for a in anns
         ]
@@ -481,6 +607,21 @@ class Store:
             seen: int | None = int(field("seen")) if field("seen") else None
         except ValueError:
             seen = None
+        try:
+            rows: int | None = int(field("rows")) if field("rows") else None
+        except ValueError:
+            rows = None
+        try:
+            documents: int | None = int(field("documents")) if field("documents") else None
+        except ValueError:
+            documents = None
+        try:
+            unique: int | None = int(field("unique")) if field("unique") else None
+        except ValueError:
+            unique = None
+        if unique is None:
+            # 旧库没有 unique 水位时，用文档表反推编号数；没有文档的源回退 seen。
+            unique = self.count_document_announcements(source) or seen
         synced_at = self._synced_at(source)
         # 直接按本源 synced_at 计算，不能对 mohurd 回退到全局值：只写
         # sync:mohurd:synced_at 时 status.sources 也应给出真实 age，而不是 None。
@@ -498,6 +639,9 @@ class Store:
             "reason": field("reason"),
             "total": total,
             "seen": seen,
+            "rows": rows,
+            "unique": unique,
+            "documents": documents if documents is not None else self.count_documents(source),
             "synced_at": synced_at,
             "age_days": None if age is None else round(age, 2),
         }
@@ -585,6 +729,7 @@ class Store:
         by_year = {r["y"]: r["c"] for r in by_year_rows}
         return {
             "announcements": sum(by_year.values()),
+            "documents": self.count_documents(),
             "editions": q("SELECT COUNT(*) c FROM edition").fetchone()["c"],
             "mentions": q("SELECT COUNT(*) c FROM mention").fetchone()["c"],
             "scanned": q("SELECT COUNT(*) c FROM scan").fetchone()["c"],

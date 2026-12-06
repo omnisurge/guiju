@@ -17,6 +17,26 @@ CREATE TABLE IF NOT EXISTS announcement (
 CREATE INDEX IF NOT EXISTS idx_ann_date ON announcement(published_on);
 CREATE INDEX IF NOT EXISTS idx_ann_name ON announcement(doc_name);
 
+-- 同一公告下的可下载文档（上海地标的上下册/附录/分册/局部修订）。
+-- announcement 仍是编号级身份；document 只承载正文文件，不改变 which/cite 的编号语义。
+CREATE TABLE IF NOT EXISTS document (
+    id            INTEGER PRIMARY KEY,
+    ann_id        INTEGER NOT NULL REFERENCES announcement(id) ON DELETE CASCADE,
+    source        TEXT NOT NULL DEFAULT '',
+    doc_key       TEXT NOT NULL,
+    file_id       TEXT,
+    title         TEXT NOT NULL,
+    part          TEXT NOT NULL DEFAULT '',
+    role          TEXT NOT NULL DEFAULT 'main',
+    download_url  TEXT,
+    published_on  TEXT NOT NULL DEFAULT '',
+    implement_on  TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL DEFAULT 'current',
+    fetched_at    TEXT NOT NULL DEFAULT '',
+    UNIQUE(ann_id, doc_key)
+);
+CREATE INDEX IF NOT EXISTS idx_document_ann ON document(ann_id);
+
 CREATE TABLE IF NOT EXISTS edition (
     code_key      TEXT PRIMARY KEY,
     code_display  TEXT NOT NULL,

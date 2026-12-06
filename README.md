@@ -24,12 +24,12 @@
 
 | 项 | 状态 |
 |---|---|
-| 版本 | `1.5.0`（schema v2） |
-| 目录同步 | ✅ 实测全量 **3257 条 / 33 页**，本次 e2e 与上游对账一致 |
+| 版本 | `1.6.0`（schema v2） |
+| 目录同步 | ✅ 住建部公告 + 上海地标编号/文档（数量随上游变动，以 `guiju status` 为准；上海需 `--source shzjw`） |
 | 编号解析 | ✅ 实测覆盖 61%（其余公告正文确实无编号） |
 | 正文下载 | ✅ 单条与批量均实测可用（含 2000 年的早期公告） |
 | 编号定位 | ✅ 只认「发布该编号的公告」+ 正文编号核实；同名多公告交人决断；显式年份拒绝跨年替代 |
-| 单测 / 端到端 | 1318 项单测（离线、零依赖）/ 离线 e2e 4/4 · 完整联网 e2e 39/39（`scripts/e2e.py`） |
+| 单测 / 端到端 | 1357 项单测/ 离线 e2e 4/4 · 完整联网 e2e 39/39（`scripts/e2e.py`） |
 | 目录保鲜 | 进程内自刷新：目录为空或 >7 天时，在该次命令里顺手增量同步（无 cron / 无常驻进程） |
 | 多源 | ✅ 住建部（国标/行标公告）+ 上海（地标，`--source shzjw`）+ 国标电子书库（`chinabuilding` 只读图集时效与目录，不下载图集正文） |
 | MCP | ✅ `guiju mcp`（stdio / HTTP；https://guiju.守夜人.中国/mcp，Bearer 认证；query/verify/batch（仅内联 codes[]）/announcement/atlas_search） |
@@ -50,7 +50,7 @@ guiju --version
 gj --version                     # 等价别名
 ```
 
-> v1.5.0 发布包：https://github.com/omnisurge/guiju/releases/tag/v1.5.0；完整自部署步骤：[INSTALL.md](INSTALL.md)
+> v1.6.0 发布包：https://github.com/omnisurge/guiju/releases/tag/v1.6.0；完整自部署步骤：[INSTALL.md](INSTALL.md)
 
 数据默认放 `~/.guiju/`（目录库 `catalog.db` + 下载目录 `library/`，只是文件缓存不是档案库）。用 `GUIJU_HOME` 或 `--db` 覆盖。
 
@@ -63,7 +63,7 @@ gj --version                     # 等价别名
 
 ```bash
 # 1) 同步目录（首次全量约 1 分钟；之后增量，通常 1 页内完成）
-guiju sync
+guiju sync                 # 默认住建部；上海地标另跑 guiju sync --source shzjw（文档源扫全量）
 
 # 2) 检索（纯本地，不联网、秒回；书名号可带可不带）
 guiju search 防火 --json
@@ -96,22 +96,24 @@ guiju status
 
 | 命令 | 作用 | 联网 |
 |---|---|---|
-| `guiju sync` | 增量同步公告目录（遇 0 新增即停）；`--if-stale 7` 给定时任务，新则 0 请求秒退 | 是 |
+| `guiju sync` | 增量同步公告目录（默认住建部，遇 0 新增即停；上海地标用 `--source shzjw`，文档源扫全量以发现新分册）；`--if-stale 7` 给定时任务，新则 0 请求秒退 | 是 |
 | `guiju search <关键词…>` | 本地检索公告（子串 + 模糊三层召回） | 否 |
 | `guiju which <编号\|名称>` | 权威时效 + 本地公告 + 有无正文（**推荐入口**；支持图集及 `replaced_by`） | 是* |
 | `guiju atlas {sync\|search\|list}` | 同步/检索国标电子书库只读图集目录（`atlas-catalog.json`，不下载图集 PDF） | 仅 `sync` |
 | `guiju show <ref>` | 名称/编号/角色/可得性/本地文件 | 否 |
-| `guiju pull <ref>` | 下载正文（流式落盘 + 断点续传），幂等，文件名带 sha256 指纹 | 是 |
+| `guiju pull <ref>` | 下载正文（流式落盘 + 断点续传），幂等，文件名带 sha256 指纹；上海地标加 `--source shzjw`，同号多分册返回 32 候选，同名多份用 `--doc-key` 锁定 | 是 |
 | `guiju pull --list f.txt` | 按清单批量下载，汇总成功/已存在/未达成 | 是 |
 | `guiju cite <ref> [条款]` | 生成引用串（`--strict` 有未核实项即失败） | 是* |
 | `guiju status` | 库状态、覆盖度、可得性口径 | 否 |
 | `guiju sources [--probe]` | 源健康统计与最近探测台账（默认零联网；`--probe` 低频只读探活） | 否* |
 | `guiju agent {show\|install\|uninstall\|status}` | 查看使用契约或安装/认领/卸载跨 Harness 标准技能（`guiju-standards`，不触碰 `catalog.db`） | 否 |
+| `guiju mcp [--http --host HOST --port PORT]` | 启动只读 MCP 服务（默认 stdio；`--http` 提供 POST /mcp 与 GET /health） | 否* |
 | `guiju version` | 版本与目录台账 | 否 |
 
-`<ref>` 支持四种写法：**规范名**（`建筑防火通用规范`）、标准编号（`GB55037-2022` / `GB 55037` / `55037`）、公告 ID、公告 URL。
+`<ref>` 支持四种写法：**规范名**（`建筑防火通用规范`）、标准编号（`GB55037-2022` / `GB 55037` / `55037`）、公告 ID、公告 URL（仅住建部公告页；上海地标只接受编号/名称）。
 
 - 规范名走本地检索（`domain/search.py` 三层召回），多候选即退出 32 让你选。
+- 同一编号有多份文档（上下册/附录/分册）时，`pull` 返回 32 与 `documents` 候选；用精确名称重跑锁定一份，同名多份时用 `--doc-key <候选 doc_key>`。
 - **编号不需要预先建索引**：本地查不到就问时效服务（native 路由）拿权威名称与现行状态，再按名称定位公告。
 - `cite` 会做权威状态校验：被替代/废止的版本进 `warnings`，`--strict` 直接失败；`--strict` 失败时只返回错误/警告，不返回引用串。
 - `*` `which`/`cite` 访问时效服务（`--offline` 可完全离线）；`sources` 默认零联网，仅显式传 `--probe` 时发低频只读探活。
@@ -127,7 +129,7 @@ guiju status
 | `chars` | 召回不足 3 条时放宽到字符全覆盖 | `给排水` → 《建筑给水排水设计规范》 |
 
 `--json` 会返回 `mode`（`and`/`fuzzy`/`chars` 及其组合）与 `total`/`count`/`truncated`，
-每条结果带 `match`（`exact_name`/`prefix_name`/`contains_name`/`contains_code`/`fuzzy`）与 `score`。
+每条结果带 `match`（`exact_name`/`prefix_name`/`contains_name`/`contains_code`/`contains_document`/`fuzzy`）与 `score`。
 
 注意：**还没解析过编号的条目 `codes` 为空**——取一次正文（`guiju pull`）会顺带解析并落库。名称检索不依赖编号。
 
