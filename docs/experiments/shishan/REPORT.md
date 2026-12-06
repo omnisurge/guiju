@@ -320,7 +320,7 @@ python3 docs/experiments/shishan/harness/analyze.py --map /tmp/shishan-runs/_map
 
 | # | 议题 | 裁决 | 落地 |
 |---|---|---|---|
-| 1 | `contract.md` 四条漂移 | 修掉，随发版 | 文本已改（D9–D12）；`history_hashes` 为开发期临时值，CHANGELOG 注明发版恢复步骤；未升版本、未打 tag、未 push |
+| 1 | `contract.md` 四条漂移 | 修掉，随发版 | 文本已改（D9–D12）；已随 **v1.6.0** 发布（tag `v1.6.0`，2026-12-06）：发版时自 tag 恢复 1.5.0 哈希并追加 1.6.0 条目 |
 | 2 | 目录数量硬编码 | 产品内不写死 | README/HANDOFF/`docs/sources.md`/`docs/README.md`/contract 示例清除当前计数，指向 `guiju status`；历史记录保留 |
 | 3 | ADR 语料 | 选项 (b) 加指针 | `AGENTS.md` 新增“ADR 编号”块（登记为 gate）；指令块 14 → 15 |
 | 4 | 审查有效性 | 加硬要求 | 技能“铁律”新增第 3 条：性能类结论必须构造最坏输入并实测耗时或增长曲线，否则不得判“通过” |
