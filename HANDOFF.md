@@ -156,4 +156,5 @@ JTG             → Fallback( csres → jtst )
 | 时效服务 | native 路由直连各部委站（GUIJU_CURRENCY 默认即 native；旧 NAS `…:18083/mcp` 的 spec-currency 已退役，2026-11-13） |
 | spec-currency 源码 | `~/Development/spec-currency`（Go 1.26），**已退役归档**；guiju 内不再消费 |
 | 合并后部署 | 香港服务器 `hk`（38.76.165.16），供外网使用；本机不再常驻服务 |
+| 部署脚本 | `scripts/deploy-hk.py`（check/deploy/rollback；2026-12-06 同版本重装 11/11 验证，失败自动回退） |
 | GitHub | 私有仓 `omnisurge/guiju`，本地 CI 权威（托管 runner 解析不了 mohurd 域名） |

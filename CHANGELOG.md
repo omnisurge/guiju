@@ -1,5 +1,9 @@
 # 变更记录
 
+## Unreleased
+
+- **hk 部署脚本化**：新增 `scripts/deploy-hk.py`（`check` / `deploy` / `rollback`）与 20 项单测；脚本完成预检、备份、原子切换、11 项验证与失败自动回退，只读 `/var/lib/guiju`。2026-12-06 同版本重装验证 11/11，并用一次真实失败验证回退路径；记录见 [docs/audit/deploy-hk-script-20261206.md](docs/audit/deploy-hk-script-20261206.md)。
+
 ## 1.6.0 — 2026-12-06（1.6.0 正式发布）
 
 - **消费方契约四处纠偏（`contract.md`）**：`catalog` 字段改述为「除 `guiju agent`、全局 `--version`/无子命令与目录装配前的用法错误外」（这些路径不读目录库）；失败体注明 argparse 用法错误（exit 2、无 JSON）为唯一例外；MCP 边界改为「不写业务数据，首次缺库只建空 schema」；`32` 补充「同一公告多份文档（上下册/附件）」场景。只改文本、行为不变；发版时必须从 `v1.5.0` tag 重新派生并恢复 `history_hashes.json` 的 1.5.0 条目，再为新版本追加条目（当前工作树条目是开发期临时值）。

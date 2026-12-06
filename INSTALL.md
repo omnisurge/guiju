@@ -108,7 +108,15 @@ MCP 客户端配置 streamable HTTP（假设已配置反向代理和 Bearer）�
 
 ## 6. 升级与回退
 
-升级：替换 /opt/guiju/guiju 后执行
+hk 等生产机优先用仓库脚本（预检 → 备份 → 切换 → 重启 → 11 项验证 → 失败自动回退）：
+
+    python3 scripts/deploy-hk.py deploy --evidence docs/audit/deploy-hk-<version>-<ts>.json
+    python3 scripts/deploy-hk.py check       # 只读验证
+    python3 scripts/deploy-hk.py rollback --backup /opt/guiju/backup-<version>-<ts>
+
+细节与验证项见 deploy/README.md。
+
+手工升级：替换 /opt/guiju/guiju 后执行
 
     systemctl restart guiju-mcp
 

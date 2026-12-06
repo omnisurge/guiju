@@ -20,6 +20,7 @@
 | [docs/sources.md](sources.md) | 当前基线（2026-10-31 实测） | 数据源现状；目录数量以 `guiju status` 为准，图集只读目录见 README/HANDOFF |
 | [docs/ACCEPTANCE.md](ACCEPTANCE.md) | 当前发布记录 + 历史验收 | 验收记录；顶部为最新发布，以下按版本保留 |
 | [docs/audit/release-1.6.0-20261206.md](audit/release-1.6.0-20261206.md) | 当前发版记录 | 1.6.0（v1.6.0）发版事实与产物 |
+| [docs/audit/deploy-hk-script-20261206.md](audit/deploy-hk-script-20261206.md) | 当前部署记录 | hk 部署脚本化与端到端验证（11 项验证 + 自动回退） |
 | [docs/audit/release-1.5.0-20261127.md](audit/release-1.5.0-20261127.md) | 历史发版记录 | 1.5.0（v1.5.0）发版事实与产物 |
 | [docs/audit/release-1.4.0-20261127.md](audit/release-1.4.0-20261127.md) | 历史发版记录 | 1.4.0（v1.4.0）发版事实与产物 |
 | [docs/audit/release-1.3.0-20261126.md](audit/release-1.3.0-20261126.md) | 历史发版记录 | 1.3.0（v1.3.0）发版事实与产物 |
