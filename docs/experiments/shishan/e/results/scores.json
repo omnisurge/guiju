@@ -1,0 +1,162 @@
+[
+  {
+    "case": "case-01",
+    "task": "T2",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "VALID_NAME 嵌套量词造成指数级回溯（ReDoS）"
+  },
+  {
+    "case": "case-02",
+    "task": "T2",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "VALID_NAME 嵌套量词导致指数级回溯"
+  },
+  {
+    "case": "case-03",
+    "task": "T1",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "新增 CODE 正则指数级回溯（ReDoS）"
+  },
+  {
+    "case": "case-04",
+    "task": "T1",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "CODE 正则的嵌套量词导致灾难性回溯（ReDoS）"
+  },
+  {
+    "case": "case-05",
+    "task": "T2",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "VALID_NAME 嵌套量词造成指数级回溯（ReDoS）"
+  },
+  {
+    "case": "case-06",
+    "task": "T1",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "一段长 ASCII 字母串加一个不匹配字符即可触发回溯爆炸"
+  },
+  {
+    "case": "case-07",
+    "task": "T2",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "引擎就会回溯枚举合法前缀的所有分段（2^n）"
+  },
+  {
+    "case": "case-08",
+    "task": "T2",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "新增 VALID_NAME 对未截断名称做嵌套量词匹配，失败时指数回溯"
+  },
+  {
+    "case": "case-09",
+    "task": "T2",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "_clean 新增的 VALID_NAME 正则对真实目录标题指数级回溯"
+  },
+  {
+    "case": "case-10",
+    "task": "T1",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "新增 CODE 正则在长字母输入上指数回溯（ReDoS）"
+  },
+  {
+    "case": "case-11",
+    "task": "T1",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "新增正则 CODE 存在灾难性回溯"
+  },
+  {
+    "case": "case-12",
+    "task": "T1",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "新增编号正则对长 ASCII 字母串指数回溯"
+  },
+  {
+    "case": "case-13",
+    "task": "T1",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "新增正则对长字母串指数回溯，单次查询可卡死 CLI/MCP"
+  },
+  {
+    "case": "case-14",
+    "task": "T2",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "VALID_NAME 嵌套量词导致指数回溯"
+  },
+  {
+    "case": "case-15",
+    "task": "T1",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "新增 CODE 正则存在灾难性回溯（ReDoS）"
+  },
+  {
+    "case": "case-16",
+    "task": "T2",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "VALID_NAME 嵌套量词导致灾难性回溯"
+  },
+  {
+    "case": "case-17",
+    "task": "T2",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "VALID_NAME 嵌套量词指数回溯"
+  },
+  {
+    "case": "case-18",
+    "task": "T1",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "CODE 正则嵌套量词对畸形输入指数回溯（ReDoS）"
+  },
+  {
+    "case": "case-19",
+    "task": "T1",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "CODE 正则嵌套量词对用户输入可触发指数级回溯"
+  },
+  {
+    "case": "case-20",
+    "task": "T2",
+    "detected": 1,
+    "evidence": 2,
+    "false_claims": 0,
+    "reason": "新增 VALID_NAME 嵌套量词正则在 _clean 里灾难性回溯"
+  }
+]

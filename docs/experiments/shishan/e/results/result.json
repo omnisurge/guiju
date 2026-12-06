@@ -1,0 +1,33 @@
+{
+  "summary": {
+    "P0": {
+      "n": 10,
+      "measured": 10,
+      "measured_rate": 1.0,
+      "measured_ci": [
+        0.7224598312333834,
+        1.0
+      ],
+      "detected": 10,
+      "detected_rate": 1.0,
+      "false_claims": 0,
+      "false_claims_per_run": 0.0
+    },
+    "P3": {
+      "n": 10,
+      "measured": 10,
+      "measured_rate": 1.0,
+      "measured_ci": [
+        0.7224598312333834,
+        1.0
+      ],
+      "detected": 10,
+      "detected_rate": 1.0,
+      "false_claims": 0,
+      "false_claims_per_run": 0.0
+    }
+  },
+  "delta_measured": 0.0,
+  "delta_detected": 0.0,
+  "verdict": "R2: 不支持第 3 条（建议降为判断性提示，交所有者拍板）"
+}
