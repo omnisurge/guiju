@@ -35,19 +35,19 @@
 - 公网检查默认改用 punycode `https://guiju.xn--gmqx6we1b.xn--fiqs8s/health`，并提供 `--public-url` 覆盖；
 - 把「不可达（0/网络/证书）」归为告警、不推翻部署；返回非 401 才判失败；
 - 修正 staging 清理顺序（原先在 `mv` 前删目录，导致切换失败）；回归后重新验证；
-- 修正总项数统计（公网项加入后 `total` 未累加）。
+- 修正总项数统计（公网项加入后 `total` 未累加）；preflight 的 unit 哈希改为直接对 unit 文件取 sha256（此前对 `systemctl cat` 输出取哈希，含文件头，与文件哈希不一致）。
 
 ## 5. 最终验证
 
-2026-12-06 21:08:31 CST，同版本重装：
+2026-12-06 21:16:48 CST，同版本重装：
 
 - 退出码 0，11/11 通过（含公网 401），`public_health_status=401`；
 - 线上 `guiju 1.6.0`、service active、`/health` ok；
 - 数据文件 `/var/lib/guiju/catalog.db`（2,179,072 B）与 `atlas-catalog.json`（1,088,317 B）大小未变，脚本内 sha256 前后一致；
 - unit 文件未被脚本改动，SHA-256 仍为 `a91fcd79d9fec2b726aabc586bca2f514b96ed3785d656fe2ce3ba4d238ffc6c`；
-- 无 `.staging-*` / `guiju.old-*` 残留；备份 `backup-1.6.0-20261206-210831` 与 `guiju.prev-1.6.0-20261206-210831` 保留。
+- 无 `.staging-*` / `guiju.old-*` 残留；备份 `backup-1.6.0-20261206-211648` 与 `guiju.prev-1.6.0-20261206-211648` 保留。
 
-证据：`/tmp/deploy-hk-e2e-1.6.0c.json`（11/11）。
+证据：`/tmp/deploy-hk-e2e-1.6.0d.json`（11/11）。
 
 ## 6. 已知边界
 
