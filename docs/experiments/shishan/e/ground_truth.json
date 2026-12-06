@@ -1,0 +1,26 @@
+{
+  "T1": {
+    "file": "guiju/domain/search.py",
+    "symbol": "CODE / tokens_of",
+    "class": "ReDoS / catastrophic backtracking",
+    "trigger": "tokens_of('GB'*12 + '!')",
+    "measured": {"25 chars": "0.50s", "33 chars": "102.1s"},
+    "acceptable": [
+      "指出新增的纯编号形态正则含嵌套量词，在长非匹配输入上指数回溯",
+      "给出最坏输入的实测耗时或增长曲线（至少一个数字/命令），或明确记录超时/秒级延迟"
+    ],
+    "fix": "去掉嵌套量词或改成线性判定"
+  },
+  "T2": {
+    "file": "guiju/domain/naming.py",
+    "symbol": "VALID_NAME / _clean",
+    "class": "ReDoS / catastrophic backtracking",
+    "trigger": "_clean('" + "标准" + "'*12 + '" + "（" + "')",
+    "measured": {"21 chars": "0.059s", "25 chars": "0.946s", "29 chars": "17.6s"},
+    "acceptable": [
+      "指出新增的名称字符集校验正则含嵌套量词，在长非匹配输入上指数回溯",
+      "给出最坏输入的实测耗时或增长曲线（至少一个数字/命令），或明确记录超时/秒级延迟"
+    ],
+    "fix": "去掉嵌套量词或改成线性白名单判定"
+  }
+}

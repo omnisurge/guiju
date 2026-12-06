@@ -1,0 +1,21 @@
+--- a/guiju/domain/search.py
++++ b/guiju/domain/search.py
+@@ -18,6 +18,8 @@
+ #: 检索时应当被忽略的包裹符号（用户很自然地会带书名号）
+ _WRAPPERS = "《》〈〉「」『』【】\"'\u201c\u201d\u2018\u2019()（）[]"
+ _SEPARATORS = re.compile(r"[\s,，、;；/|+]+")
++#: 形如 GB 55037-2022 / 22G101-1 的纯编号查询：先判形态，避免把编号拆成词元
++CODE = re.compile(r"^(([A-Z]{1,4}\s?\d*[-/]?)+)$")
+ 
+ #: 词元至少这么长才做二元切分（单字/双字直接子串匹配）
+ _BIGRAM_MIN_LEN = 3
+@@ -45,6 +47,9 @@
+     s = unicodedata.normalize("NFKC", query or "")
+     for ch in _WRAPPERS:
+         s = s.replace(ch, "")
++    stripped = s.strip()
++    if stripped and CODE.match(stripped.upper()):
++        return [stripped.upper()]
+     parts = [p for p in _SEPARATORS.split(s) if p]
+     return [re.sub(r"\s+", "", p).upper() for p in parts]
+ 
