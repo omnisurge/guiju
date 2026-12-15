@@ -80,6 +80,14 @@ class AutoSyncTest(unittest.TestCase):
             pass
         self.assertEqual(ctx.exception.exit, 50)
 
+    def test_incomplete_document_scan_is_not_reported_as_refreshed(self):
+        with mock.patch("guiju.sources.shzjw.Shzjw.catalog_page", return_value=([], 2)):
+            snap = autosync.evaluate(self.store, command="pull", source="shzjw")
+        self.assertFalse(snap["complete"])
+        self.assertEqual(snap["state"], "refresh_failed")
+        self.assertNotIn("目录已更新", snap["message"])
+        self.assertTrue(self.store.get_meta("auto_sync_failed_at:shzjw"))
+
     def test_lock_open_failure_reports_refresh_failed(self):
         self._seed()
         with mock.patch("builtins.open", side_effect=PermissionError(13, "denied")), \

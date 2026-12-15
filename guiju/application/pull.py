@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import contextlib
 import sqlite3
-import sys
 from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
-from .. import report as render
 from ..domain import announcement, availability, naming
 from ..domain import attachment as att_domain
 from ..domain.codes import Codes, Confidence, Role, classify
@@ -35,6 +35,32 @@ from .resolve import resolve, source_of
 
 #: 这些退出码表示"需要人或环境干预"，批量时视为未达成
 _SEVERE = (1, 20, 40, 50)
+
+
+class PullResult(NamedTuple):
+    exit_code: int
+    payload: dict[str, Any]
+
+
+def _ignore(message: str) -> None:
+    pass
+
+
+@dataclass(frozen=True)
+class PullEvents:
+    """每次调用独立选择进度和告警处理方式，默认不写终端。"""
+
+    note: Callable[[str], None] = _ignore
+    warn: Callable[[str], None] = _ignore
+
+    # 展示端断开不改变已完成的业务结果，也不能打断合规中止。
+    def progress(self, message: str) -> None:
+        with contextlib.suppress(Exception):
+            self.note(message)
+
+    def warning(self, message: str) -> None:
+        with contextlib.suppress(Exception):
+            self.warn(message)
 
 
 def _out_dir(args: Any) -> Path:
@@ -170,7 +196,9 @@ def _codes_for_book(
     )
 
 
-def _pull_api(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> dict:
+def _pull_api(
+    store: StorePort, args: Any, ref: str, source, out_dir: Path, *, events: PullEvents = PullEvents(),
+) -> dict:
     """没有公告页、只有 JSON API 的源（目前是上海地标）。
 
     流程：检索 → 判歧义 → 断点续传下载 → 按指纹命名落盘 → 补一条公告记录（供 cite/which 复用）。
@@ -238,7 +266,7 @@ def _pull_api(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
     rec = hits[0]
     window, avail_note = _availability_of(rec["published_on"])
     if rec.get("status") == "withdrawn":
-        render.warn(
+        events.warning(
             f"该版本在{source.display_name}已废止（{rec.get('abolish_on') or '时间未载明'}）；"
             "正文仍下载，但引用前请确认现行版"
         )
@@ -271,6 +299,7 @@ def _pull_api(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
             {
                 "doc_key": doc_key,
                 "source": source.id,
+                "pull_kind": rec.get("kind"),
                 "file_id": rec.get("file_id"),
                 "title": rec["name"],
                 "part": rec.get("part", ""),
@@ -342,7 +371,7 @@ def _pull_api(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
     except GuijuError as exc:
         raise _attach_availability(exc, rec["published_on"]) from None
     if resumed:
-        render.note(f"  续传：从 {resumed} 字节处继续（共 {nbytes} 字节）")
+        events.progress(f"  续传：从 {resumed} 字节处继续（共 {nbytes} 字节）")
 
     digest = sha256_file(part)
     dest = out_dir / (
@@ -397,7 +426,9 @@ def _require_currency(args: Any):
     return currency
 
 
-def _pull_one(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> dict:
+def _pull_one(
+    store: StorePort, args: Any, ref: str, source, out_dir: Path, *, events: PullEvents = PullEvents(),
+) -> dict:
     from ..domain import atlas
 
     if atlas.is_atlas_code(ref):
@@ -412,7 +443,7 @@ def _pull_one(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
         )
 
     if getattr(source, "api_mode", False):
-        return _pull_api(store, args, ref, source, out_dir)
+        return _pull_api(store, args, ref, source, out_dir, events=events)
 
     # 入口须通过 AppContext 显式提供带落库缓存的时效端口，不再在应用层兜底自建。
     try:
@@ -430,7 +461,7 @@ def _pull_one(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
         )
         others = [v for v in target["versions"] if v["ann_id"] != int(target["ann"]["id"])]
         if picked:
-            render.note(
+            events.progress(
                 f"同名 {len(target['versions'])} 版，按时效选中 {picked['code']}"
                 f"（{picked['published_on']}）；历史版本 {len(others)} 个"
             )
@@ -525,7 +556,7 @@ def _pull_one(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
         else False
     )
     if body_changed:
-        render.warn(f"公告详情页内容指纹发生变化（id={ann_id}，{body_sha256[:12]}）")
+        events.warning(f"公告详情页内容指纹发生变化（id={ann_id}，{body_sha256[:12]}）")
         with contextlib.suppress(Exception):
             store.commit()
     # 名称证据用"用户要的那一本"：doc_name（第一本）会把弱证据指向另一本书的编号
@@ -559,10 +590,10 @@ def _pull_one(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
         confidence = codes.confidence.value
 
     if not code_key:
-        render.warn("公告正文未解析出编号：按公告名称命名文件，cite 将不可用")
+        events.warning("公告正文未解析出编号：按公告名称命名文件，cite 将不可用")
 
     if status in ("superseded", "withdrawn"):
-        render.warn(f"该版本状态为 {status}；现行版用 guiju which {code_key} 查")
+        events.warning(f"该版本状态为 {status}；现行版用 guiju which {code_key} 查")
 
     if not args.force and book_known:
         cached = find_cached(out_dir, code_key, display_name, readable=args.readable, ann_id=ann_id)
@@ -623,7 +654,7 @@ def _pull_one(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
     # 否则一次歧义失败会先删掉旧 mentions，污染已有数据。
     persist_codes(store, ann_id, codes, display_name, status=status or None)
     store.commit()
-    render.note(f"  附件 {len(atts)} 个，选定：{choice.label[:50] or choice.url[-40:]}")
+    events.progress(f"  附件 {len(atts)} 个，选定：{choice.label[:50] or choice.url[-40:]}")
 
     # 断点续传：`.part` 以「公告 + 附件URL」为键，中途失败重跑会接着下
     partial_dir = out_dir / ".partial"
@@ -641,7 +672,7 @@ def _pull_one(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
             exc.extra.setdefault("attachments", picked.as_payload().get("candidates", []))
         raise _attach_availability(exc, ann["published_on"]) from None
     if resumed:
-        render.note(f"  续传：从 {resumed} 字节处继续（共 {nbytes} 字节）")
+        events.progress(f"  续传：从 {resumed} 字节处继续（共 {nbytes} 字节）")
 
     digest = sha256_file(part)
     dest = out_dir / (
@@ -675,27 +706,9 @@ def _pull_one(store: StorePort, args: Any, ref: str, source, out_dir: Path) -> d
     }
 
 
-def _read_refs(spec: str) -> list[str]:
-    raw = (
-        sys.stdin.read()
-        if spec == "-"
-        else Path(spec).expanduser().read_text(encoding="utf-8-sig")
-    )
-    refs = []
-    for line in raw.splitlines():
-        line = line.strip().removeprefix("\ufeff").strip()
-        if not line or line.startswith("#"):
-            continue
-        # 行尾注释须以空白与引用分隔（"GB 50037 # 国标"），URL 里的 #frag 不截断
-        hash_at = line.find(" #")
-        if hash_at > 0:
-            line = line[:hash_at].rstrip()
-        refs.append(line)
-    return refs
-
-
-def _batch(store: StorePort, args: Any, source) -> int:
-    refs = _read_refs(args.list)
+def _batch(
+    store: StorePort, args: Any, source, refs: list[str], *, events: PullEvents = PullEvents(),
+) -> PullResult:
     if not refs:
         raise BadUsage("清单为空：每行一个编号/名称/公告ID，以 # 开头的行为注释")
 
@@ -704,9 +717,9 @@ def _batch(store: StorePort, args: Any, source) -> int:
     stopped: str | None = None
     stop_exit: int | None = None
     for index, ref in enumerate(refs, 1):
-        render.note(f"[{index}/{len(refs)}] {ref}")
+        events.progress(f"[{index}/{len(refs)}] {ref}")
         try:
-            payload = _pull_one(store, args, ref, source, out_dir)
+            payload = _pull_one(store, args, ref, source, out_dir, events=events)
             exit_code = int(payload.get("exit", 0))
             outcome = "already" if payload.get("already") else "ok"
             if exit_code == EXIT_COMPLIANCE:
@@ -726,14 +739,14 @@ def _batch(store: StorePort, args: Any, source) -> int:
                 }
             )
             if exit_code == EXIT_COMPLIANCE:
-                render.note(f"  → 停止（合规红线）{payload.get('code') or ''}")
+                events.progress(f"  → 停止（合规红线）{payload.get('code') or ''}")
                 stopped = "compliance"
                 stop_exit = EXIT_COMPLIANCE
                 break
-            render.note(f"  → {'已存在' if exit_code == EXIT_EXISTS else '完成'} {payload.get('code') or ''}")
+            events.progress(f"  → {'已存在' if exit_code == EXIT_EXISTS else '完成'} {payload.get('code') or ''}")
         except GuijuError as exc:
             results.append(_batch_failure(exc, ref))
-            render.note(f"  → 未达成 exit={exc.exit} {exc.reason}：{exc.message[:60]}")
+            events.progress(f"  → 未达成 exit={exc.exit} {exc.reason}：{exc.message[:60]}")
             if exc.exit == EXIT_COMPLIANCE:
                 stopped = "compliance"
                 stop_exit = EXIT_COMPLIANCE
@@ -766,7 +779,7 @@ def _batch(store: StorePort, args: Any, source) -> int:
                     "availability_note": availability.note(availability.Window.UNKNOWN),
                 }
             )
-            render.note(f"  → 数据库错误 {type(exc).__name__}：停止整批（exit={exit_code}）")
+            events.progress(f"  → 数据库错误 {type(exc).__name__}：停止整批（exit={exit_code}）")
             stopped = "database"
             stop_exit = exit_code
             break
@@ -777,7 +790,7 @@ def _batch(store: StorePort, args: Any, source) -> int:
                  "availability": availability.Window.UNKNOWN.value,
                  "availability_note": availability.note(availability.Window.UNKNOWN)}
             )
-            render.note(f"  → 内部错误 {type(exc).__name__}：{str(exc)[:60]}")
+            events.progress(f"  → 内部错误 {type(exc).__name__}：{str(exc)[:60]}")
 
     counts = Counter(r["exit"] for r in results)
     severe = [r for r in results if r["exit"] in _SEVERE]
@@ -791,26 +804,16 @@ def _batch(store: StorePort, args: Any, source) -> int:
         "stopped": stopped,
         "results": results,
     }
-    render.emit(payload)
-    if not render.is_json():
-        render.note(
-            f"✓ 完成 {counts.get(0, 0)} / 已存在 {counts.get(EXIT_EXISTS, 0)} / "
-            f"未达成 {len(results) - counts.get(0, 0) - counts.get(EXIT_EXISTS, 0)}，"
-            f"共 {payload['bytes_total'] / 1048576:.1f} MB → {out_dir}"
-        )
-        for r in results:
-            if r["exit"] not in (0, EXIT_EXISTS):
-                render.warn(f"  {r['ref']} → exit={r['exit']} {r['outcome']}")
     # 40 是红线：即使同一批里更早出现过 20/50/1，也必须让调用方看到 40，
     # 不能因为 severe[0] 是 20 就被当成"稍后重试"。
-    if stopped == "compliance":
-        return EXIT_COMPLIANCE
-    if stopped == "database" and stop_exit is not None:
-        return stop_exit
-    return severe[0]["exit"] if severe else EXIT_OK
+    exit_code = stop_exit if stop_exit is not None else (severe[0]["exit"] if severe else EXIT_OK)
+    return PullResult(exit_code, payload)
 
 
-def run(store: StorePort, args: Any, sources=None) -> int:
+def run(
+    store: StorePort, args: Any, sources=None, *, refs: list[str] | None = None,
+    events: PullEvents = PullEvents(),
+) -> PullResult:
     ctx = getattr(args, "app_context", None)
     if sources is None:
         sources = getattr(ctx, "sources", None)
@@ -823,21 +826,13 @@ def run(store: StorePort, args: Any, sources=None) -> int:
             f"未知数据源：{source_name}",
             hint=f"可用数据源：{'、'.join(sources)}",
         )
-    if getattr(args, "list", None):
-        return _batch(store, args, source)
+    if refs is not None:
+        return _batch(store, args, source, refs, events=events)
 
     ref = getattr(args, "ref", None)
     if not ref:
         raise BadUsage("缺少引用：给一个编号/名称/公告ID/URL，或用 --list 批量")
 
     out_dir = _out_dir(args)
-    payload = _pull_one(store, args, ref, source, out_dir)
-    render.emit(payload)
-    if not render.is_json():
-        if payload.get("already"):
-            render.note(f"= 已有同名文件：{payload['path']}")
-        else:
-            label = payload.get("code") or payload.get("name") or ""
-            render.note(f"✓ {label} → {payload['path']}（{payload['bytes'] / 1048576:.1f} MB）")
-            render.note(f"  sha256 {payload['sha256'][:16]}…")
-    return int(payload.get("exit", 0))
+    payload = _pull_one(store, args, ref, source, out_dir, events=events)
+    return PullResult(int(payload.get("exit", EXIT_OK)), payload)

@@ -5,14 +5,15 @@ from __future__ import annotations
 import argparse
 from dataclasses import replace
 
+from ... import report as render
 from ...application import AppContext
 from ...application import cite as cite_app
 from ...currency import CachedCurrency, NullCurrency
+from ...ports.store import StorePort
 from ...sources import registry
-from ...store.sqlite import Store
 
 
-def run(store: Store, args: argparse.Namespace) -> int:
+def run(store: StorePort, args: argparse.Namespace) -> int:
     ctx = getattr(args, "app_context", None)
     offline = bool(getattr(args, "offline", getattr(ctx, "offline", False)))
     existing_currency = getattr(ctx, "currency", None) if ctx is not None else None
@@ -33,7 +34,13 @@ def run(store: Store, args: argparse.Namespace) -> int:
         )
     elif ctx.currency is not currency or ctx.sources is not sources_map:
         args.app_context = replace(ctx, currency=currency, sources=sources_map)
-    return int(cite_app.run(store, args))
+    payload = cite_app.run(store, args)
+    render.emit(payload)
+    if not render.is_json():
+        render.out(payload["cite"])
+        for warning in payload["warnings"]:
+            render.warn(warning)
+    return 0
 
 
 def add_parser(sub, parents) -> None:

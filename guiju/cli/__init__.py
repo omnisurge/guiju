@@ -117,11 +117,13 @@ def _run_guarded(fn: Callable[[], int]) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    render.configure(as_json=bool(getattr(args, "json", False)),
-                     quiet=bool(getattr(args, "quiet", False)))
-    render.set_catalog(None)
+    with render.command(as_json=getattr(args, "json", False), quiet=getattr(args, "quiet", False)):
+        return _dispatch(parser, args)
 
-    if getattr(args, "cmd", None) == "agent" and not getattr(args, "version", False):
+
+def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    # MCP 按需只读打开目录，不能先让普通 Store 给旧库补表。
+    if args.cmd in ("agent", "mcp") and not args.version:
         return _run_guarded(lambda: int(args.func(None, args)))
 
     try:
@@ -150,7 +152,7 @@ def main(argv: list[str] | None = None) -> int:
                 parser.print_help()
             return EXIT_OK
         # 只在真正执行子命令时构造 AppContext；--version/无子命令不触碰默认适配器。
-        # pull/cite/which/show 需要带落库缓存的时效端口；status/mcp 用 default_currency；
+        # pull/cite/which/show 需要带落库缓存的时效端口；status 用 default_currency；
         # 入口统一装配，应用层不再自建。
         ctx_currency = None
         if args.cmd in ("pull", "cite", "which", "show"):
@@ -162,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
                 from ..currency import CachedCurrency
 
                 ctx_currency = CachedCurrency(store=store)
-        elif args.cmd in ("status", "mcp"):
+        elif args.cmd == "status":
             from ..currency import default_currency
 
             ctx_currency = default_currency()

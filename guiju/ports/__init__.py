@@ -2,6 +2,6 @@
 
 from .currency import CurrencyPort
 from .source import CatalogItem, SourcePort
-from .store import StorePort
+from .store import CatalogReader, StorePort, SyncStorePort
 
-__all__ = ["CatalogItem", "CurrencyPort", "SourcePort", "StorePort"]
+__all__ = ["CatalogItem", "CatalogReader", "CurrencyPort", "SourcePort", "StorePort", "SyncStorePort"]

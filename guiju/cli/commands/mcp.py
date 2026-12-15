@@ -5,20 +5,14 @@ from __future__ import annotations
 import argparse
 
 from ... import mcp as mcp_service
+from ...currency import default_currency
 from ...errors import BadUsage
-from ...store.sqlite import Store
+from ...runtime import default_catalog_path
 
 
-def run(store: Store, args: argparse.Namespace) -> int:
-    # --db 必须贯通到 MCP：announcement 读的应是同一个目录库，而不是默认 GUIJU_HOME。
-    # 入口已有 AppContext 时复用同一 currency，避免命令层再建一份。
-    ctx = getattr(args, "app_context", None)
-    backend = (
-        ctx.currency
-        if ctx is not None and getattr(ctx, "currency", None) is not None
-        else mcp_service.default_backend()
-    )
-    server = mcp_service.McpServer(backend, store_path=store.path)
+def run(_store: None, args: argparse.Namespace) -> int:
+    path = getattr(args, "db", None) or default_catalog_path()
+    server = mcp_service.McpServer(default_currency(), store_path=path)
     if args.http:
         try:
             return mcp_service.serve_http(

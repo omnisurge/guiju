@@ -20,11 +20,12 @@ import os
 from collections.abc import Callable
 from datetime import datetime
 
+from .application.catalog import is_stale
 from .errors import NeedsHuman
+from .ports.store import SyncStorePort
+from .runtime import now
 from .sources import registry
-from .store.sqlite import Store, now
 
-MAX_AGE_DAYS = 7
 RETRY_AFTER_SECONDS = 3600
 AUTO_SYNC_COMMANDS = frozenset({"search", "which", "pull", "cite"})
 
@@ -35,7 +36,7 @@ Notify = Callable[[str], None]
 
 
 @contextlib.contextmanager
-def _try_lock(store: Store, *, strict: bool = False):
+def _try_lock(store: SyncStorePort, *, strict: bool = False):
     """非阻塞抢占同步锁；被别的进程占用时 yield False。
 
     strict=True（显式 sync）把“锁文件无法创建”升级为 needs_human(50)，不再
@@ -75,7 +76,7 @@ def _try_lock(store: Store, *, strict: bool = False):
 
 
 # 显式 sync 与进程内 autosync 共用同一把文件锁；strict 让只读目录得到 50。
-def safe_sync(store: Store):
+def safe_sync(store: SyncStorePort):
     return _try_lock(store, strict=True)
 
 
@@ -83,7 +84,7 @@ def _cooldown_key(source: str) -> str:
     return f"auto_sync_failed_at:{source}"
 
 
-def _cooldown_left(store: Store, source: str = "mohurd") -> int:
+def _cooldown_left(store: SyncStorePort, source: str = "mohurd") -> int:
     """按源读失败冷却；mohurd 回退读旧全局键，兼容旧版本留下的冷却。"""
     raw = store.get_meta(_cooldown_key(source))
     if not raw and source == "mohurd":
@@ -98,20 +99,20 @@ def _cooldown_left(store: Store, source: str = "mohurd") -> int:
     return max(0, int(left))
 
 
-def _set_cooldown(store: Store, source: str, value: str) -> None:
+def _set_cooldown(store: SyncStorePort, source: str, value: str) -> None:
     """写按源冷却；mohurd 同时维护旧全局键，确保旧读者仍能看到失败。"""
     store.set_meta(_cooldown_key(source), value)
     if source == "mohurd":
         store.set_meta("auto_sync_failed_at", value)
 
 
-def _age(store: Store, source: str) -> float | None:
+def _age(store: SyncStorePort, source: str) -> float | None:
     """mohurd 走无参路径，保留现有 mock/兼容；其它源按源查询。"""
     return store.catalog_age_days() if source == "mohurd" else store.catalog_age_days(source)
 
 
 def _source_entry(
-    store: Store,
+    store: SyncStorePort,
     source_id: str,
     *,
     current_source: str,
@@ -119,12 +120,7 @@ def _source_entry(
 ) -> dict:
     """一个源的可观测状态；未同步源按 stale 处理，不能被别的源带成 fresh。"""
     meta = store.source_meta(source_id)
-    age = meta["age_days"]
-    stale = (
-        not meta["complete"]
-        or age is None
-        or age > MAX_AGE_DAYS
-    )
+    stale = is_stale(meta["complete"], meta["age_days"])
     entry = dict(meta)
     # 当前源的 stale 也可能是本轮判定（目录为空/离线/关闭自动刷新），
     # 不能只看 meta；否则 sources_all 与 aggregate 会把当前 stale 洗成 fresh。
@@ -171,7 +167,7 @@ def _aggregate(entries: list[dict]) -> dict:
 
 
 def _snap(
-    store: Store,
+    store: SyncStorePort,
     *,
     state: str,
     message: str = "",
@@ -209,7 +205,7 @@ def _snap(
 
 
 def evaluate(
-    store: Store,
+    store: SyncStorePort,
     *,
     command: str,
     offline: bool = False,
@@ -228,7 +224,7 @@ def evaluate(
     # source_meta 已封装 mohurd 旧 catalog_complete=="1" 兼容：缺失 complete 一律不算完整。
     # v1.1.0 升级库两个键都没有，必须强制一次完整 sync，不能凭 synced_at 年龄当 fresh。
     # 别的源完整不能把本源授权成 fresh；显式不完整（0）同样必须重试。
-    needs = empty or age is None or age > MAX_AGE_DAYS or not meta["complete"]
+    needs = empty or is_stale(meta["complete"], age)
 
     if not needs:
         return _snap(store, state="fresh", source=source)
@@ -287,8 +283,7 @@ def evaluate(
         meta = store.source_meta(source)
         # 完成证据只认 source_meta（含旧 catalog_complete=="1" 兼容）；
         # 缺失 complete 不是“未显式标 0”，而是没有完成证据，不能放行 fresh。
-        complete_ok = meta["complete"]
-        if store.count_announcements() and age is not None and age <= MAX_AGE_DAYS and complete_ok:
+        if store.count_announcements() and not is_stale(meta["complete"], age):
             return _snap(store, state="fresh", source=source)
 
         from .syncengine import crawl
@@ -306,6 +301,10 @@ def evaluate(
         try:
             result = crawl(store, source=source)
         except Exception as exc:
+            failure = type(exc).__name__
+        else:
+            failure = "目录不完整" if result.get("complete") is False else ""
+        if failure:
             # 冷却时间戳写失败（只读库/磁盘满/并发锁）不能反过来阻断命令：
             # 刷新失败本来就要降级为"用旧目录继续"，记录失败只是锦上添花。
             with contextlib.suppress(Exception):
@@ -315,7 +314,7 @@ def evaluate(
                 store,
                 state="refresh_failed",
                 message=(
-                    f"目录刷新失败（{type(exc).__name__}）；本次结果基于现有目录，"
+                    f"目录刷新失败（{failure}）；本次结果基于现有目录，"
                     f"{RETRY_AFTER_SECONDS // 60} 分钟后会自动再试"
                 ),
                 retry_after_seconds=RETRY_AFTER_SECONDS,

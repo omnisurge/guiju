@@ -27,6 +27,7 @@ import os
 from pathlib import Path
 
 from ..errors import SourceUnreachable
+from ..runtime import default_home
 from .model import Currency as Currency
 from .model import Record as Record
 
@@ -46,8 +47,7 @@ def native_currency(cache_dir: str | None = None):
     selected = cache_dir if cache_dir is not None else os.environ.get("GUIJU_CURRENCY_CACHE")
     if selected == "off":
         return NativeCurrency()
-    root = os.environ.get("GUIJU_HOME") or os.path.expanduser("~/.guiju")
-    directory = Path(selected) if selected else Path(root) / "currency-cache"
+    directory = Path(selected) if selected else default_home() / "currency-cache"
     return NativeCurrency(cache=DiskCurrencyCache(directory))
 
 

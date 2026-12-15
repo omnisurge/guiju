@@ -17,7 +17,7 @@ from ...domain.availability import note as availability_note
 from ...domain.availability import state
 from ...domain.currency_check import completeness_of, empty_authoritative_of
 from ...errors import AmbiguousTarget, NoCurrencyRecord, NotIndexed, SourceUnreachable
-from ...store.sqlite import Store
+from ...ports.store import StorePort
 
 
 class _ReplayCurrency:
@@ -79,7 +79,7 @@ def _currency_upstream_error(cur) -> str | None:
     return err if isinstance(err, str) else str(err)
 
 
-def run(store: Store, args: argparse.Namespace) -> int:
+def run(store: StorePort, args: argparse.Namespace) -> int:
     ctx = getattr(args, "app_context", None)
     base_currency = (
         ctx.currency

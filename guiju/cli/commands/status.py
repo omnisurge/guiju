@@ -7,11 +7,11 @@ import argparse
 from ... import report as render
 from ...application.status import build_status
 from ...domain.availability import FULL_TEXT_SINCE_YEAR, coverage_statement
+from ...ports.store import CatalogReader
 from ...sources import registry
-from ...store.sqlite import Store
 
 
-def run(store: Store, args: argparse.Namespace) -> int:
+def run(store: CatalogReader, args: argparse.Namespace) -> int:
     ctx = getattr(args, "app_context", None)
     currency = getattr(ctx, "currency", None) if ctx is not None else None
     if currency is None:

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import shutil
 import sqlite3
@@ -17,6 +18,7 @@ from typing import Any
 
 from ..domain.codes import Codes, Confidence, Role, _is_older_same_family
 from ..errors import NeedsHuman, SourceUnreachable
+from ..runtime import default_catalog_path, now
 
 SCHEMA_VERSION = 2
 _SCHEMA_FILE = Path(__file__).with_name("schema.sql")
@@ -43,14 +45,6 @@ CREATE INDEX IF NOT EXISTS idx_document_ann ON document(ann_id);
 """
 
 
-def now() -> str:
-    return datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
-
-
-def default_home() -> Path:
-    return Path(os.environ.get("GUIJU_HOME") or (Path.home() / ".guiju"))
-
-
 def _is_locked(exc: sqlite3.OperationalError) -> bool:
     text = str(exc).lower()
     return "locked" in text or "busy" in text
@@ -72,10 +66,8 @@ class Store:
         # cross_thread=True：MCP 这类共享连接的场景放开 check_same_thread；
         # CPython sqlite3 threadsafety=1，共享后调用方必须自己串行化访问。
         # read_only=True：调用方承诺只读（MCP 共享库）；缺库时明确失败，绝不偷偷建库。
-        home = None
         if path is None:
-            home = default_home()
-            path = home / "catalog.db"
+            path = default_catalog_path()
         self.path = Path(path)
         self.legacy_backup: Path | None = None
         self._cross_thread = cross_thread
@@ -319,6 +311,9 @@ class Store:
         published_on = str(doc.get("published_on") or "")
         implement_on = str(doc.get("implement_on") or "")
         status = str(doc.get("status") or "current")
+        # 仅记录目录外的按需写入，缓存命中和下载共用该事务。
+        if doc.get("pull_kind") in ("standard", "design"):
+            self.set_meta(f"pull:{source}:{ann_id}:{key}", doc["pull_kind"])
         row = self.db.execute(
             "SELECT id FROM document WHERE ann_id=? AND doc_key=?", (ann_id, key)
         ).fetchone()
@@ -382,6 +377,30 @@ class Store:
         self.db.execute("DELETE FROM document WHERE ann_id=?", (ann_id,))
         for doc in docs:
             self.upsert_document(ann_id, doc)
+
+    def reconcile_catalog_documents(self, source: str, incoming: set[tuple[str, str]]) -> None:
+        """在覆盖公告分类前核对本轮 URL 和文档身份。调用者已开启发布事务。"""
+        key = f"sync:{source}:members"
+        previous = self.get_meta(key)
+        old = {tuple(pair) for pair in json.loads(previous or "[]")}
+        remove, uncertain = [], []
+        for row in self.db.execute(
+            "SELECT d.id, d.ann_id, d.doc_key, a.url, a.category, m.v AS kind "
+            "FROM document d JOIN announcement a ON a.id=d.ann_id "
+            "LEFT JOIN corpus_meta m ON m.k='pull:'||d.source||':'||d.ann_id||':'||d.doc_key "
+            "WHERE d.source=? AND d.status='current'", (source,),
+        ):
+            if (row["url"], row["doc_key"]) in incoming or row["kind"] == "design":
+                continue
+            managed = (row["ann_id"], row["doc_key"]) in old
+            if not previous and row["category"] != "local_standard":
+                managed = True  # 1.6.0 同步按标题分类，pull 写 local_standard。
+            if managed or row["kind"] == "standard":
+                remove.append((row["id"],))
+            else:
+                uncertain.append((row["id"],))
+        self.db.executemany("DELETE FROM document WHERE id=?", remove)
+        self.db.executemany("UPDATE document SET status='unknown' WHERE id=?", uncertain)
 
     def catalog_entries(self) -> list[dict]:
         """把目录（含编号）读进内存供检索打分。数据量 3k 级，不值得建全文索引。"""
@@ -739,6 +758,9 @@ class Store:
 
     def commit(self) -> None:
         self.db.commit()
+
+    def rollback(self) -> None:
+        self.db.rollback()
 
     def close(self) -> None:
         """幂等关闭。谁创建谁负责关（泄漏会以 ResourceWarning 暴露）。"""

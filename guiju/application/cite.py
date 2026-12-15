@@ -4,7 +4,6 @@ from __future__ import annotations
 from typing import Any
 
 from .. import localstatus
-from .. import report as render
 from ..domain.announcement import contains_name, match_name, names_of
 from ..domain.cite import build_citation, normalize_clause
 from ..domain.currency_check import CurrencyCheck, CurrencyState, completeness_of
@@ -102,7 +101,7 @@ def check_currency(
     )
 
 
-def run(store: StorePort, args: Any) -> int:
+def run(store: StorePort, args: Any) -> dict[str, Any]:
     ctx = getattr(args, "app_context", None)
     offline = bool(getattr(args, "offline", getattr(ctx, "offline", False)))
     strict = bool(getattr(args, "strict", False))
@@ -381,7 +380,7 @@ def run(store: StorePort, args: Any) -> int:
                 warnings=warnings,
             )
 
-    payload = {
+    return {
         "ok": True,
         "cite": text,
         "name": citation_name,
@@ -396,9 +395,3 @@ def run(store: StorePort, args: Any) -> int:
         "published_on": ann["published_on"],
         "url": ann["url"],
     }
-    render.emit(payload)
-    if not render.is_json():
-        render.out(text)
-        for w in warnings:
-            render.warn(w)
-    return 0

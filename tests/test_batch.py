@@ -12,7 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 from guiju.application import AppContext, pull
-from guiju.application.pull import _batch, _read_refs
+from guiju.application.pull import _batch
+from guiju.cli.commands.pull import _read_refs
 from guiju.errors import (
     AmbiguousAttachment,
     AmbiguousCode,
@@ -101,21 +102,15 @@ class BatchStopTest(unittest.TestCase):
     def _run(self, side_effect):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        refs = Path(tmp.name) / "refs.txt"
-        refs.write_text("A-1\nB-2\nC-3\n", encoding="utf-8")
-        args = argparse.Namespace(list=str(refs), out=tmp.name, readable=False)
-        with mock.patch.object(pull, "_pull_one", side_effect=side_effect) as one, \
-                mock.patch.object(pull.render, "emit") as emit, \
-                mock.patch.object(pull.render, "note"), \
-                mock.patch.object(pull.render, "is_json", return_value=True):
-            code = pull._batch(mock.Mock(), args, mock.Mock())
-        payload = emit.call_args.args[0]
+        args = argparse.Namespace(out=tmp.name, readable=False)
+        with mock.patch.object(pull, "_pull_one", side_effect=side_effect) as one:
+            code, payload = _batch(mock.Mock(), args, mock.Mock(), ["A-1", "B-2", "C-3"])
         return code, one.call_args_list, payload
 
     def test_compliance_error_stops_immediately(self):
         calls = []
 
-        def side_effect(store, args, ref, source, out_dir):
+        def side_effect(store, args, ref, source, out_dir, *, events):
             calls.append(ref)
             if ref == "B-2":
                 raise ComplianceDenied("blocked")
@@ -132,7 +127,7 @@ class BatchStopTest(unittest.TestCase):
     def test_compliance_result_dict_stops_immediately(self):
         calls = []
 
-        def side_effect(store, args, ref, source, out_dir):
+        def side_effect(store, args, ref, source, out_dir, *, events):
             calls.append(ref)
             return {"exit": 40, "code": ref} if ref == "B-2" else {"exit": 0, "code": ref}
 
@@ -153,7 +148,7 @@ class BatchStopTest(unittest.TestCase):
             with self.subTest(first=type(first).__name__):
                 calls = []
 
-                def side_effect(store, args, ref, source, out_dir,
+                def side_effect(store, args, ref, source, out_dir, *, events,
                                 _calls=calls, _first=first):
                     _calls.append(ref)
                     if ref == "A-1":
@@ -173,7 +168,7 @@ class BatchStopTest(unittest.TestCase):
     def test_non_40_fatal_code_keeps_batch_going(self):
         calls = []
 
-        def side_effect(store, args, ref, source, out_dir):
+        def side_effect(store, args, ref, source, out_dir, *, events):
             calls.append(ref)
             if ref == "A-1":
                 raise SourceUnreachable("unreachable")
@@ -191,18 +186,11 @@ class BatchFailureHandoffTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         args = _args(list="-", out=tmp.name)
-        with (
-            mock.patch.object(pull, "_read_refs", return_value=["A-1", "B-2"]),
-            mock.patch.object(pull, "_pull_one", side_effect=side_effect),
-            mock.patch.object(pull.render, "emit") as emit,
-            mock.patch.object(pull.render, "note"),
-            mock.patch.object(pull.render, "is_json", return_value=True),
-        ):
-            rc = _batch(mock.Mock(), args, mock.Mock())
-        return rc, emit.call_args.args[0]
+        with mock.patch.object(pull, "_pull_one", side_effect=side_effect):
+            return _batch(mock.Mock(), args, mock.Mock(), ["A-1", "B-2"])
 
     def test_ambiguous_errors_keep_all_handoff_fields(self):
-        def side_effect(store, args, ref, source, out_dir):
+        def side_effect(store, args, ref, source, out_dir, *, events):
             if ref == "A-1":
                 raise AmbiguousCode(
                     "多个编号候选",
@@ -255,7 +243,7 @@ class BatchFailureHandoffTest(unittest.TestCase):
         self.assertNotIn("sha256", first)
 
     def test_no_attachment_keeps_availability(self):
-        def side_effect(store, args, ref, source, out_dir):
+        def side_effect(store, args, ref, source, out_dir, *, events):
             raise BadAttachment(
                 "附件不是 PDF",
                 availability="pre_window",
@@ -271,7 +259,7 @@ class BatchFailureHandoffTest(unittest.TestCase):
         self.assertEqual(result["availability_note"], "2010 年公告通常没有正文")
 
     def test_success_item_keeps_name_status_availability_source_page(self):
-        def side_effect(store, args, ref, source, out_dir):
+        def side_effect(store, args, ref, source, out_dir, *, events):
             return {
                 "ok": True,
                 "exit": 0,
@@ -299,25 +287,18 @@ class BatchDatabaseErrorTest(unittest.TestCase):
     def _run(self, error):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        refs = Path(tmp.name) / "refs.txt"
-        refs.write_text("A-1\nB-2\nC-3\n", encoding="utf-8")
         calls = []
 
-        def side_effect(store, args, ref, source, out_dir):
+        def side_effect(store, args, ref, source, out_dir, *, events):
             calls.append(ref)
             if ref == "B-2":
                 raise error
             return {"exit": 0, "code": ref, "availability": "in_window"}
 
-        args = _args(list=str(refs), out=tmp.name)
-        with (
-            mock.patch.object(pull, "_pull_one", side_effect=side_effect),
-            mock.patch.object(pull.render, "emit") as emit,
-            mock.patch.object(pull.render, "note"),
-            mock.patch.object(pull.render, "is_json", return_value=True),
-        ):
-            rc = _batch(mock.Mock(), args, mock.Mock())
-        return rc, calls, emit.call_args.args[0]
+        args = _args(out=tmp.name)
+        with mock.patch.object(pull, "_pull_one", side_effect=side_effect):
+            rc, payload = _batch(mock.Mock(), args, mock.Mock(), ["A-1", "B-2", "C-3"])
+        return rc, calls, payload
 
     def test_locked_maps_to_20_and_stops_batch(self):
         rc, calls, payload = self._run(sqlite3.OperationalError("database is locked"))

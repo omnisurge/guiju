@@ -31,7 +31,7 @@ class AppContext:
     ) -> AppContext:
         """从现有 argparse Namespace 构造；这是 CLI 兼容桥，不是新的业务入口。"""
         from ..files import default_out_dir
-        from ..store.sqlite import default_home
+        from ..runtime import default_home
 
         offline = bool(getattr(args, "offline", False))
         out_dir = getattr(args, "out", None)
@@ -51,7 +51,7 @@ class AppContext:
     @classmethod
     def for_readonly_mcp(cls, store: Any, currency: Any | None = None) -> AppContext:
         """MCP 服务面：只读 Store；缓存/网络由 currency 自己负责，不在这里 new。"""
-        from ..store.sqlite import default_home
+        from ..runtime import default_home
 
         return cls(
             store=store,

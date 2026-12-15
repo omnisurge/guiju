@@ -7,11 +7,11 @@ import argparse
 from ... import report as render
 from ...application.sync import run_sync
 from ...autosync import safe_sync
-from ...store.sqlite import Store
+from ...ports.store import SyncStorePort
 from ...syncengine import crawl
 
 
-def run(store: Store, args: argparse.Namespace) -> int:
+def run(store: SyncStorePort, args: argparse.Namespace) -> int:
     def on_page(page: int, count: int, fresh: int, seen: int, total: int) -> None:
         render.note(f"第 {page:>3} 页：{count:>3} 条，新增 {fresh:>3}（累计 {seen}/{total}）")
 

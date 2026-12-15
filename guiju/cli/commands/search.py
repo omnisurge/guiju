@@ -8,10 +8,10 @@ from ... import report as render
 from ...domain.availability import coverage_statement
 from ...domain.search import rank, tokens_of
 from ...errors import BadUsage
-from ...store.sqlite import Store
+from ...ports.store import CatalogReader
 
 
-def run(store: Store, args: argparse.Namespace) -> int:
+def run(store: CatalogReader, args: argparse.Namespace) -> int:
     # 负数 limit 在切片语义里是"从尾部往回数"（hits[:-1] 丢最后一条），纯属误用：
     # 按 bad_usage(2) 拒绝，别闷声给出一份看起来正常的结果。
     if not args.all and args.limit is not None and args.limit < 0:

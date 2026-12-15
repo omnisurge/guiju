@@ -1,13 +1,20 @@
 # 验收记录
 
-> 最新发布验收：**v1.6.0（2026-12-06）** —— **1357 项单测**、完整联网 e2e **39/39**、本地 CI 全绿；tag 与发布产物见下。
-> 上一发布：**v1.4.0（2026-11-27）**；更早 v1.3.0 / v1.2.0 / v1.2.0-alpha.* / v1.1.0 / v1.0.0 的验收记录保留作历史对照。
+> 最新发布验收：**v1.6.1（2026-12-15）** —— **1406 项单测**、完整联网 e2e **39/39**、本地 CI 全绿；tag 与发布产物见下。
+> 上一发布：**v1.6.0（2026-12-06）**。
 > 默认时效为 **native**；hk 服务与消费者切换沿用 v1.0.0 验证，NAS spec-currency 已停用（文件保留可回退）。后续各版本记录保留作历史对照。
 >
 > **阅读说明（2026-11-22）**：本文件按版本保留验收记录；v1.2.0-alpha.4 之前的 NAS/cmd/mcp 描述是历史事实，不代表当前架构。当前运行形态见 [docs/README.md](README.md) 与 [deploy/README.md](../deploy/README.md)。
 >
 > **按语（2026-11-09）**：本地归档注册表已撤销（artifact 表、`verify`/`provenance` 命令删除），
 > 正文归档归 kb-system，幂等靠文件名 sha256 指纹。下文中 verify/provenance 相关行属历史验收记录，不再适用。
+
+## v1.6.1（2026-12-15）
+
+- wheel：`guiju-1.6.1-py3-none-any.whl` SHA-256 `dd68c34b36d1a2ca11d7cf95eb75fe5201c2218a9655c0e1e16047095a56df82`
+- sdist：`guiju-1.6.1.tar.gz` SHA-256 `4be8ae074e7a384e9adca1dde97c6c9993f8cecc1edd244b87f528bbbdfbea5e`
+- Python 3.10 / 3.13 各 1406/1406 通过；联网 e2e 39/39，离线 4/4。
+- [审计记录](audit/release-1.6.1-20261215.md) · [发布页](https://github.com/omnisurge/guiju/releases/tag/v1.6.1)
 
 ## v1.6.0（2026-12-06）
 

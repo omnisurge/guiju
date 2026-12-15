@@ -24,12 +24,12 @@
 
 | 项 | 状态 |
 |---|---|
-| 版本 | `1.6.0`（schema v2） |
+| 版本 | `1.6.1`（schema v2） |
 | 目录同步 | ✅ 住建部公告 + 上海地标编号/文档（数量随上游变动，以 `guiju status` 为准；上海需 `--source shzjw`） |
 | 编号解析 | ✅ 实测覆盖 61%（其余公告正文确实无编号） |
 | 正文下载 | ✅ 单条与批量均实测可用（含 2000 年的早期公告） |
 | 编号定位 | ✅ 只认「发布该编号的公告」+ 正文编号核实；同名多公告交人决断；显式年份拒绝跨年替代 |
-| 单测 / 端到端 | 1357 项单测/ 离线 e2e 4/4 · 完整联网 e2e 39/39（`scripts/e2e.py`） |
+| 单测 / 端到端 | 1406 项单测/ 离线 e2e 4/4 · 完整联网 e2e 39/39（`scripts/e2e.py`） |
 | 目录保鲜 | 进程内自刷新：目录为空或 >7 天时，在该次命令里顺手增量同步（无 cron / 无常驻进程） |
 | 多源 | ✅ 住建部（国标/行标公告）+ 上海（地标，`--source shzjw`）+ 国标电子书库（`chinabuilding` 只读图集时效与目录，不下载图集正文） |
 | MCP | ✅ `guiju mcp`（stdio / HTTP；https://guiju.守夜人.中国/mcp，Bearer 认证；query/verify/batch（仅内联 codes[]）/announcement/atlas_search） |
@@ -50,7 +50,7 @@ guiju --version
 gj --version                     # 等价别名
 ```
 
-> v1.6.0 发布包：https://github.com/omnisurge/guiju/releases/tag/v1.6.0；完整自部署步骤：[INSTALL.md](INSTALL.md)
+> v1.6.1 发布包：https://github.com/omnisurge/guiju/releases/tag/v1.6.1；完整自部署步骤：[INSTALL.md](INSTALL.md)
 
 数据默认放 `~/.guiju/`（目录库 `catalog.db` + 下载目录 `library/`，只是文件缓存不是档案库）。用 `GUIJU_HOME` 或 `--db` 覆盖。
 

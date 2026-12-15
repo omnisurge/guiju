@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-06
 >
-> 当前发布：**1.6.0（2026-12-06）**；发版事实见 [docs/audit/release-1.6.0-20261206.md](audit/release-1.6.0-20261206.md)。1.5.0 / 1.4.0 / 1.3.0 / 1.2.0 / 1.2.0a4 记录保留作历史。
+> 当前发布：**1.6.1（2026-12-15）**；发版事实见 [docs/audit/release-1.6.1-20261215.md](audit/release-1.6.1-20261215.md)。1.5.0 / 1.4.0 / 1.3.0 / 1.2.0 / 1.2.0a4 记录保留作历史。
 
 目的：把“当前文档”和“历史证据”分开，避免历史迁移记录被误当成当前运行说明。历史文档不重写事实，也不删除；ADR 接受后只增状态索引，不改写决策原文。
 
@@ -16,10 +16,11 @@
 | [INSTALL.md](../INSTALL.md) | 当前 | 安装、自部署、回退 |
 | [HANDOFF.md](../HANDOFF.md) | 当前 | 交接状态、已验证事实、踩坑记录 |
 | [deploy/README.md](../deploy/README.md) | 当前 | hk 生产服务部署与验证 |
-| [docs/ARCHITECTURE.md](ARCHITECTURE.md) | 当前（v1.6.0 已对齐） | 产品架构；第四节按实际结构描述 |
+| [docs/ARCHITECTURE.md](ARCHITECTURE.md) | 当前（v1.6.1 已对齐） | 产品架构；第四节按实际结构描述 |
 | [docs/sources.md](sources.md) | 当前基线（2026-10-31 实测） | 数据源现状；目录数量以 `guiju status` 为准，图集只读目录见 README/HANDOFF |
 | [docs/ACCEPTANCE.md](ACCEPTANCE.md) | 当前发布记录 + 历史验收 | 验收记录；顶部为最新发布，以下按版本保留 |
-| [docs/audit/release-1.6.0-20261206.md](audit/release-1.6.0-20261206.md) | 当前发版记录 | 1.6.0（v1.6.0）发版事实与产物 |
+| [docs/audit/release-1.6.1-20261215.md](audit/release-1.6.1-20261215.md) | 当前发版记录 | 1.6.1（v1.6.1）发版事实与产物 |
+| [docs/audit/release-1.6.0-20261206.md](audit/release-1.6.0-20261206.md) | 历史发版记录 | 1.6.0（v1.6.0）发版事实与产物 |
 | [docs/audit/deploy-hk-script-20261206.md](audit/deploy-hk-script-20261206.md) | 当前部署记录 | hk 部署脚本化与端到端验证（11 项验证 + 自动回退） |
 | [docs/audit/release-1.5.0-20261127.md](audit/release-1.5.0-20261127.md) | 历史发版记录 | 1.5.0（v1.5.0）发版事实与产物 |
 | [docs/audit/release-1.4.0-20261127.md](audit/release-1.4.0-20261127.md) | 历史发版记录 | 1.4.0（v1.4.0）发版事实与产物 |

@@ -1,54 +1,64 @@
-"""输出投影（独立于 CLI 的展示层，application 可用 Reporter 接口调用）。
-
-JSON 走 stdout，人类日志走 stderr。
-"""
-
-
+"""CLI 输出配置按调用隔离，业务用例只返回数据。"""
 
 from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
 
-_state = {"json": False, "quiet": False, "catalog": None}
+
+@dataclass(frozen=True)
+class _Output:
+    as_json: bool = False
+    quiet: bool = False
+    catalog: dict | None = None
+
+
+_DEFAULT = _Output()
+_state = ContextVar("guiju_output", default=_DEFAULT)
+
+
+@contextmanager
+def command(*, as_json: bool, quiet: bool) -> Iterator[None]:
+    token = _state.set(_Output(as_json, quiet))
+    try:
+        yield
+    finally:
+        _state.reset(token)
 
 
 def configure(*, as_json: bool, quiet: bool) -> None:
-    _state["json"] = as_json
-    _state["quiet"] = quiet
+    _state.set(replace(_state.get(), as_json=as_json, quiet=quiet))
 
 
 def is_json() -> bool:
-    return bool(_state["json"])
+    return _state.get().as_json
 
 
 def set_catalog(snapshot: dict | None) -> None:
-    """登记本次调用看到的目录状态，由 emit 统一注入，避免各命令各写一套。"""
-    _state["catalog"] = snapshot
+    _state.set(replace(_state.get(), catalog=snapshot))
 
 
 def emit(payload: object) -> None:
-    """结构化结果：只在 --json 时输出到 stdout。
-
-    `catalog` 是**统一注入**的：任何 JSON 结果都带目录新鲜度，
-    agent 不必为了"结果是不是旧的"再单独问一次。
-    """
-    if not _state["json"]:
+    """仅在 JSON 模式将本次命令的目录状态附到输出副本。"""
+    state = _state.get()
+    if not state.as_json:
         return
-    if isinstance(payload, dict) and "catalog" not in payload and _state["catalog"]:
-        payload = {**payload, "catalog": _state["catalog"]}
+    if isinstance(payload, dict) and "catalog" not in payload and state.catalog:
+        payload = {**payload, "catalog": state.catalog}
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
 def out(text: str) -> None:
-    """人读结果：--json 时丢弃（避免污染 stdout）。"""
-    if not _state["json"]:
+    if not is_json():
         print(text)
 
 
 def note(message: str) -> None:
-    """日志与进度：永远走 stderr。"""
-    if not _state["quiet"]:
+    if not _state.get().quiet:
         print(message, file=sys.stderr, flush=True)
 
 

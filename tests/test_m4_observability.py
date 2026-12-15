@@ -134,18 +134,19 @@ class PullAndResolveBodyHashTest(unittest.TestCase):
                     self.assertFalse(cached_res["body_changed"])
                     self.assertEqual(src.detail_calls, 1)
 
-                    # 页面内容发生变化后 force 重拉：body_changed=True + stderr 告警 + probe 记账
+                    # 页面内容变化后 force 重拉会更新指纹并通知调用方。
                     html_state["html"] = "<html><p>改版后：发布《某标准》GB 1-2020</p></html>"
                     h2 = sha256_bytes(html_state["html"].encode("utf-8"))
-                    err = io.StringIO()
+                    warnings = []
                     ns2 = argparse.Namespace(force=True, readable=False, out=str(out_dir), source="mohurd")
                     ns2.app_context = AppContext.from_args(store, ns2, currency=cur, sources={"mohurd": src})
-                    with redirect_stderr(err):
-                        res2 = pull_app._pull_one(store, ns2, str(ann_id), src, out_dir)
+                    res2 = pull_app._pull_one(
+                        store, ns2, str(ann_id), src, out_dir, events=pull_app.PullEvents(warn=warnings.append),
+                    )
                     self.assertEqual(res2["exit"], 0)
                     self.assertEqual(res2["body_sha256"], h2)
                     self.assertTrue(res2["body_changed"])
-                    self.assertIn("内容指纹发生变化", err.getvalue())
+                    self.assertTrue(any("内容指纹发生变化" in w for w in warnings))
                     self.assertEqual(store.get_ann(ann_id)["body_sha256"], h2)
                     self.assertEqual(store.probe_summary_by_source()["mohurd"]["body_changes"], 1)
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from ..autosync import MAX_AGE_DAYS
 from ..errors import (
     EXIT_NEEDS_HUMAN,
     EXIT_OK,
@@ -15,22 +14,12 @@ from ..errors import (
     SourceUnreachable,
 )
 from ..ports.store import StorePort
+from .catalog import catalog_health
 
 
 def _default_probe(_source_id: str, src: Any) -> dict[str, Any]:
     items, total = src.catalog_page(1, page_size=1)
     return {"ok": True, "items": len(items), "total": total}
-
-
-def _catalog_health(store: StorePort, source_id: str) -> dict[str, Any]:
-    meta = store.source_meta(source_id)
-    meta["stale"] = (
-        not meta["complete"]
-        or meta["age_days"] is None
-        or meta["age_days"] > MAX_AGE_DAYS
-    )
-    meta["catalog_meta_corrupt"] = store.catalog_meta_corrupt(source_id)
-    return meta
 
 
 def _source_health(
@@ -93,7 +82,7 @@ def build_sources(
 
     entries: list[dict[str, Any]] = []
     for source_id, src in sources.items():
-        catalog = _catalog_health(store, source_id)
+        catalog = catalog_health(store, source_id)
         probe_info = summary_by_source.get(
             source_id,
             {"total": 0, "counts": {}, "last_at": "", "body_changes": 0, "recent_failures": []},

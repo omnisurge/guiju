@@ -3,16 +3,39 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from dataclasses import replace
+from pathlib import Path
 
+from ... import report as render
 from ...application import AppContext
 from ...application import pull as pull_app
 from ...currency import CachedCurrency
+from ...errors import EXIT_EXISTS
+from ...ports.store import StorePort
 from ...sources import registry
-from ...store.sqlite import Store
 
 
-def run(store: Store, args: argparse.Namespace, sources=None) -> int:
+def _read_refs(spec: str) -> list[str]:
+    raw = (
+        sys.stdin.read()
+        if spec == "-"
+        else Path(spec).expanduser().read_text(encoding="utf-8-sig")
+    )
+    refs = []
+    for line in raw.splitlines():
+        line = line.strip().removeprefix("\ufeff").strip()
+        if not line or line.startswith("#"):
+            continue
+        # 行尾注释须以空白与引用分隔（"GB 50037 # 国标"），URL 里的 #frag 不截断
+        hash_at = line.find(" #")
+        if hash_at > 0:
+            line = line[:hash_at].rstrip()
+        refs.append(line)
+    return refs
+
+
+def run(store: StorePort, args: argparse.Namespace, sources=None) -> int:
     ctx = getattr(args, "app_context", None)
     sources_map = (
         sources
@@ -30,7 +53,41 @@ def run(store: Store, args: argparse.Namespace, sources=None) -> int:
         )
     elif ctx.currency is not currency or ctx.sources is not sources_map:
         args.app_context = replace(ctx, currency=currency, sources=sources_map)
-    return int(pull_app.run(store, args, sources=sources_map))
+    refs = _read_refs(args.list) if getattr(args, "list", None) else None
+    result = pull_app.run(
+        store, args, sources=sources_map, refs=refs,
+        events=pull_app.PullEvents(note=render.note, warn=render.warn),
+    )
+    render.emit(result.payload)
+    if not render.is_json():
+        if refs is not None:
+            _show_batch(result.payload)
+        else:
+            _show_single(result.payload)
+    return result.exit_code
+
+
+def _show_single(payload: dict) -> None:
+    if payload.get("already"):
+        render.note(f"= 已有同名文件：{payload['path']}")
+    else:
+        label = payload.get("code") or payload.get("name") or ""
+        render.note(f"✓ {label} → {payload['path']}（{payload['bytes'] / 1048576:.1f} MB）")
+        render.note(f"  sha256 {payload['sha256'][:16]}…")
+
+
+def _show_batch(payload: dict) -> None:
+    counts = payload["counts"]
+    completed = counts.get("0", 0)
+    existing = counts.get(str(EXIT_EXISTS), 0)
+    render.note(
+        f"✓ 完成 {completed} / 已存在 {existing} / "
+        f"未达成 {payload['done'] - completed - existing}，"
+        f"共 {payload['bytes_total'] / 1048576:.1f} MB → {payload['out_dir']}"
+    )
+    for item in payload["results"]:
+        if item["exit"] not in (0, EXIT_EXISTS):
+            render.warn(f"  {item['ref']} → exit={item['exit']} {item['outcome']}")
 
 
 def add_parser(sub, parents) -> None:

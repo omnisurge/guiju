@@ -9,10 +9,10 @@ from ...application.resolve import resolve
 from ...domain.availability import note as availability_note
 from ...domain.availability import state
 from ...files import default_out_dir, find_cached
-from ...store.sqlite import Store
+from ...ports.store import StorePort
 
 
-def run(store: Store, args: argparse.Namespace) -> int:
+def run(store: StorePort, args: argparse.Namespace) -> int:
     ctx = getattr(args, "app_context", None)
     currency = getattr(ctx, "currency", None) if ctx is not None else None
     if currency is None:

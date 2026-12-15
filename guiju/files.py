@@ -10,6 +10,8 @@ import glob
 import hashlib
 from pathlib import Path
 
+from .runtime import default_home
+
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -25,8 +27,6 @@ def sha256_file(path: str | Path) -> str:
 
 def default_out_dir() -> Path:
     """下载目录默认值：~/.guiju/library（纯文件缓存，不是库）。"""
-    from .store.sqlite import default_home  # 延迟导入：files 不反向依赖 store
-
     return default_home() / "library"
 
 
@@ -62,4 +62,3 @@ def find_cached(
         if path.name == naming.library_name(code_key, doc_name, digest, ann_id, identity):
             return path, digest
     return None
-

@@ -143,7 +143,7 @@ class NetBoundaryTest(unittest.TestCase):
         bad = []
         for path in _files():
             rel = str(path.relative_to(ROOT))
-            if "http.server" in path.read_text("utf-8") and rel != "guiju/mcp.py":
+            if "http.server" in path.read_text("utf-8") and rel != "guiju/_mcp/http.py":
                 bad.append(rel)
         self.assertEqual(bad, [])
 
@@ -427,10 +427,18 @@ class NetBoundaryTest(unittest.TestCase):
                             leftovers.append(f"{rel}:{node.lineno}:{target.id}")
         self.assertEqual(leftovers, [])
 
+    def _mcp_tree(self):
+        paths = sorted((ROOT / "guiju/_mcp").rglob("*.py"))
+        self.assertTrue(paths, "MCP 实现模块缺失")
+        tree = ast.parse((ROOT / "guiju/mcp.py").read_text("utf-8"))
+        for path in paths:
+            tree.body.extend(ast.parse(path.read_text("utf-8"), filename=str(path)).body)
+        return tree
+
     def test_mcp_service_surface_purified(self):
         from guiju import mcp as mcp_mod
 
-        tree = ast.parse((ROOT / "guiju/mcp.py").read_text("utf-8"))
+        tree = self._mcp_tree()
         defs = [
             node
             for node in ast.walk(tree)
@@ -485,7 +493,7 @@ class NetBoundaryTest(unittest.TestCase):
     def test_atlas_search_mcp_and_store_boundaries(self):
         from guiju import mcp as mcp_mod
 
-        tree = ast.parse((ROOT / "guiju/mcp.py").read_text("utf-8"))
+        tree = self._mcp_tree()
         atlas_fn = next(
             node
             for node in ast.walk(tree)
