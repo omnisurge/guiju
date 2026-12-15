@@ -463,6 +463,84 @@ class _PagedDocSource:
         return list(self.pages.get(page_no, [])), self.total
 
 
+class CatalogSnapshotTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = Store(Path(tmp.name) / "catalog.db")
+        self.addCleanup(self.store.close)
+        self.a = _doc_item("a", "甲标准")
+        self.b = _doc_item("b", "乙标准", "https://bzjg.zjw.sh.gov.cn/detail/2")
+        self.c = _doc_item("c", "丙标准", "https://bzjg.zjw.sh.gov.cn/detail/3")
+        self.sync(([self.a, self.b], 2))
+
+    def sync(self, *responses, pages=0):
+        with mock.patch("guiju.sources.shzjw.Shzjw.catalog_page", side_effect=responses):
+            return syncengine.crawl(self.store, source="shzjw", pages=pages)
+
+    def keys(self):
+        return {d["doc_key"] for entry in self.store.catalog_entries() for d in entry["documents"]}
+
+    def test_missing_announcement_retires_only_catalog_documents(self):
+        for key, source, status in [("other", "other", "current"), ("old", "shzjw", "withdrawn"),
+                                    ("design", "shzjw", "current")]:
+            ann_id, _ = self.store.upsert_announcement(f"https://example.invalid/{key}", "", key, key, "other")
+            self.store.upsert_document(ann_id, {"source": source, "status": status, "doc_key": key})
+        self.store.commit()
+        self.sync(([self.b], 1))
+        self.assertEqual(self.keys(), {"file:b", "other", "old", "design"})
+        self.assertIsNotNone(self.store.get_ann_by_url(self.a["url"]))
+        self.sync(([self.c], 1))
+        self.assertEqual(self.keys(), {"file:c", "other", "old", "design"})
+
+    def test_empty_response_cannot_clear_nonempty_snapshot(self):
+        result = self.sync(([], 0))
+        self.assertFalse(result["complete"])
+        self.assertEqual(self.keys(), {"file:a", "file:b"})
+        self.assertFalse(self.store.source_meta("shzjw")["complete"])
+
+    def test_page_failure_keeps_published_rows_and_allows_retry(self):
+        with self.assertRaisesRegex(RuntimeError, "第二页失败"):
+            self.sync(([self.c], 3), RuntimeError("第二页失败"))
+        self.assertEqual(self.keys(), {"file:a", "file:b"})
+        self.assertIsNone(self.store.get_ann_by_url(self.c["url"]))
+        self.assertFalse(self.store.source_meta("shzjw")["complete"])
+        res = self.sync(([self.b, self.c], 2))
+        self.assertTrue(res["complete"])
+        self.assertEqual(res["new_documents"], 1)
+        self.assertEqual(self.keys(), {"file:b", "file:c"})
+
+    def test_truncated_scan_does_not_publish(self):
+        res = self.sync(([self.c], 3), pages=1)
+        self.assertFalse(res["complete"])
+        self.assertEqual(self.keys(), {"file:a", "file:b"})
+        self.assertEqual((res["new"], res["new_documents"]), (0, 0))
+
+    def test_first_sync_from_legacy_catalog_preserves_pull_only_rows(self):
+        self.store.set_meta("sync:shzjw:members", "")
+        ann_id, _ = self.store.upsert_announcement("https://example.invalid/design", "", "设计", "设计", "local_standard")
+        self.store.upsert_document(ann_id, {"source": "shzjw", "doc_key": "design"})
+        self.store.commit()
+        self.sync(([self.b], 1))
+        self.assertEqual(self.keys(), {"file:b", "design"})
+
+    def test_changing_total_cannot_retire_old_documents(self):
+        extra = _doc_item("d", "丁标准", "https://bzjg.zjw.sh.gov.cn/detail/4")
+        res = self.sync(([self.c], 2), ([self.b], 3), ([extra], 3))
+        self.assertFalse(res["complete"])
+        self.assertEqual(self.keys(), {"file:a", "file:b"})
+
+    def test_write_failure_cannot_leak_into_next_commit(self):
+        with (
+            mock.patch.object(self.store, "upsert_document", side_effect=sqlite3.OperationalError("写入失败")),
+            self.assertRaises(sqlite3.OperationalError),
+        ):
+            self.sync(([self.c], 1))
+        self.store.commit()  # 自动刷新失败后还会提交冷却时间。
+        self.assertIsNone(self.store.get_ann_by_url(self.c["url"]))
+        self.assertEqual(self.keys(), {"file:a", "file:b"})
+
+
 class SyncReplaceDocumentTest(unittest.TestCase):
     def test_previous_complete_incremental_does_not_replace_documents(self):
         url1 = "https://bzjg.zjw.sh.gov.cn/detail/1"

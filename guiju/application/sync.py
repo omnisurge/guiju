@@ -8,11 +8,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ..ports.store import StorePort
+from ..ports.store import SyncStorePort
 
 
 def run_sync(
-    store: StorePort,
+    store: SyncStorePort,
     *,
     if_stale: int | None = None,
     source: str = "mohurd",

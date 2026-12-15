@@ -10,8 +10,8 @@ from ...application.atlas import list_atlas, search_atlas, sync_atlas
 from ...domain import atlas as atlas_domain
 from ...errors import EXIT_OK
 from ...net.metadata import MetadataClient
+from ...ports.store import CatalogReader
 from ...store.atlas import AtlasCatalogStore
-from ...store.sqlite import Store
 
 _STATUS_CN = {
     "current": "现行",
@@ -27,11 +27,11 @@ def _fetch_catalogue() -> bytes:
         return client.get(atlas_domain.CONCISE_CATALOGUE_URL)
 
 
-def _atlas_store(store: Store) -> AtlasCatalogStore:
+def _atlas_store(store: CatalogReader) -> AtlasCatalogStore:
     return AtlasCatalogStore(Path(store.path).parent / "atlas-catalog.json")
 
 
-def _run_sync(store: Store, args: argparse.Namespace) -> int:
+def _run_sync(store: CatalogReader, args: argparse.Namespace) -> int:
     payload = sync_atlas(
         _atlas_store(store),
         fetch_catalogue=_fetch_catalogue,
@@ -73,7 +73,7 @@ def _render_entries(payload: dict, *, empty_label: str) -> None:
         render.out(f"  还有 {payload['total'] - payload['count']} 条，用 --all 或 --limit N 查看")
 
 
-def _run_search(store: Store, args: argparse.Namespace) -> int:
+def _run_search(store: CatalogReader, args: argparse.Namespace) -> int:
     query = " ".join(args.keywords)
     payload = search_atlas(
         _atlas_store(store),
@@ -89,7 +89,7 @@ def _run_search(store: Store, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _run_list(store: Store, args: argparse.Namespace) -> int:
+def _run_list(store: CatalogReader, args: argparse.Namespace) -> int:
     payload = list_atlas(
         _atlas_store(store),
         status=args.status,
@@ -103,7 +103,7 @@ def _run_list(store: Store, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _run_root(_store: Store, _args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+def _run_root(_store: CatalogReader, _args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if render.is_json():
         render.emit({"ok": True, "subcommands": ["sync", "search", "list"]})
     else:

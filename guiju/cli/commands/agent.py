@@ -14,8 +14,8 @@ from ...application.agent import (
     uninstall_agent_skill,
 )
 from ...errors import EXIT_OK
+from ...runtime import default_home
 from ...store.agent_receipts import AgentReceiptStore
-from ...store.sqlite import default_home
 
 
 def _receipt_store() -> AgentReceiptStore:

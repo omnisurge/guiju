@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..autosync import MAX_AGE_DAYS
 from ..domain.availability import FULL_TEXT_SINCE_YEAR, coverage_statement
-from ..ports.store import StorePort
+from ..ports.store import CatalogReader
+from .catalog import MAX_AGE_DAYS, catalog_health
 
 
 def _endpoint_of(cur: Any) -> str | None:
@@ -63,7 +63,7 @@ def _catalog_message(
 
 
 def build_status(
-    store: StorePort, *, currency: Any, source_ids: tuple[str, ...]
+    store: CatalogReader, *, currency: Any, source_ids: tuple[str, ...]
 ) -> dict:
     """生成 status 的完整 JSON payload（CLI/MCP 共用）。"""
     cur = currency
@@ -72,16 +72,7 @@ def build_status(
     pre = sum(c for y, c in by_year.items() if y and y.isdigit() and int(y) < FULL_TEXT_SINCE_YEAR)
     in_window = sum(c for y, c in by_year.items() if y and y.isdigit() and int(y) >= FULL_TEXT_SINCE_YEAR)
 
-    sources = []
-    for source_id in source_ids:
-        meta = store.source_meta(source_id)
-        meta["stale"] = (
-            not meta["complete"]
-            or meta["age_days"] is None
-            or meta["age_days"] > MAX_AGE_DAYS
-        )
-        meta["catalog_meta_corrupt"] = store.catalog_meta_corrupt(source_id)
-        sources.append(meta)
+    sources = [catalog_health(store, source_id) for source_id in source_ids]
 
     all_complete = all(meta["complete"] for meta in sources)
     ages_known = all(meta["age_days"] is not None for meta in sources)

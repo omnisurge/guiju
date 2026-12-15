@@ -6,10 +6,10 @@ import argparse
 
 from ... import report as render
 from ..._version import __version__
-from ...store.sqlite import Store
+from ...ports.store import CatalogReader
 
 
-def run(store: Store, args: argparse.Namespace) -> int:
+def run(store: CatalogReader, args: argparse.Namespace) -> int:
     stats = store.stats()
     payload = {
         "ok": True,

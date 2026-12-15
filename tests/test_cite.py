@@ -102,9 +102,6 @@ class _CiteCase(unittest.TestCase):
         self.tmp, self.store = _make_store(self.confidence)
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(self.store.close)
-        # 引用串的人类可读输出只在非 --json 时出现；测试里关掉，保持输出干净
-        render.configure(as_json=True, quiet=True)
-        self.addCleanup(render.configure, as_json=False, quiet=False)
 
     def _target(self):
         return {
@@ -128,13 +125,8 @@ class _CiteCase(unittest.TestCase):
                 store=self.store, currency=cur, sources={}, offline=offline
             ),
         )
-        emitted = {}
-        with (
-            mock.patch.object(cite_app, "resolve", return_value=self._target()),
-            mock.patch.object(cite_app.render, "emit", side_effect=lambda p: emitted.update(p)),
-        ):
-            rc = cite_app.run(self.store, args)
-        return rc, emitted
+        with mock.patch.object(cite_app, "resolve", return_value=self._target()):
+            return cite_app.run(self.store, args)
 
 
 class ClauseTest(unittest.TestCase):
@@ -193,8 +185,8 @@ class StrictOfflineConflictTest(unittest.TestCase):
 
 class CiteUnreachableTest(_CiteCase):
     def test_non_strict_outputs_cite_with_warning(self):
-        rc, emitted = self._run(_UnreachableCurrency)
-        self.assertEqual(rc, 0)
+        emitted = self._run(_UnreachableCurrency)
+        self.assertTrue(emitted["ok"])
         self.assertEqual(emitted["cite"], "《某标准》GB 1-2020 第5.2.1条")
         self.assertEqual(emitted["status"], "unknown")
         self.assertTrue(any("时效服务不可达" in w for w in emitted["warnings"]))
@@ -212,8 +204,8 @@ class CiteUnreachableTest(_CiteCase):
 
 class CiteStaleCacheTest(_CiteCase):
     def test_non_strict_warns_on_stale_cache(self):
-        rc, emitted = self._run(_StaleCurrency)
-        self.assertEqual(rc, 0)
+        emitted = self._run(_StaleCurrency)
+        self.assertTrue(emitted["ok"])
         self.assertEqual(emitted["currency_check"]["state"], "unreachable")
         self.assertTrue(any("旧缓存" in w for w in emitted["warnings"]))
 
@@ -250,12 +242,8 @@ class CiteMultiNameTest(_CiteCase):
                 store=store, currency=_FakeCurrency(), sources={}, offline=False
             ),
         )
-        emitted = {}
-        with (
-            mock.patch.object(cite_app, "resolve", return_value=target),
-            mock.patch.object(cite_app.render, "emit", side_effect=lambda p: emitted.update(p)),
-        ):
-            cite_app.run(store, args)
+        with mock.patch.object(cite_app, "resolve", return_value=target):
+            emitted = cite_app.run(store, args)
         self.assertEqual(emitted["name"], "第二本")
         self.assertTrue(emitted["cite"].startswith("《第二本》"))
 
@@ -263,8 +251,8 @@ class CiteMultiNameTest(_CiteCase):
 class CiteNoCurrencyRecordTest(_CiteCase):
     def test_cite_survives_no_currency_record_with_warning(self):
         # P1-7：34 只说明时效路由没覆盖，不该把本地已核实的引用串整条丢掉
-        rc, emitted = self._run(_UnsupportedCurrency)
-        self.assertEqual(rc, 0)
+        emitted = self._run(_UnsupportedCurrency)
+        self.assertTrue(emitted["ok"])
         self.assertEqual(emitted["cite"], "《某标准》GB 1-2020 第5.2.1条")
         self.assertEqual(emitted["confidence"], "parsed")
         self.assertEqual(emitted["status"], "unknown")
@@ -279,8 +267,8 @@ class CiteNoCurrencyRecordTest(_CiteCase):
         self.assertNotIn("cite", cm.exception.payload())
 
     def test_empty_records_is_no_record_not_verified(self):
-        rc, emitted = self._run(_EmptyCurrency)
-        self.assertEqual(rc, 0)
+        emitted = self._run(_EmptyCurrency)
+        self.assertTrue(emitted["ok"])
         self.assertEqual(emitted["status"], "unknown")
         self.assertEqual(emitted["currency_check"]["state"], "no_record")
         self.assertTrue(any("没有该编号的记录" in w for w in emitted["warnings"]))
@@ -293,8 +281,8 @@ class CiteNoCurrencyRecordTest(_CiteCase):
 
 class CiteOfflineTest(_CiteCase):
     def test_offline_is_its_own_state_and_adds_no_warning(self):
-        rc, emitted = self._run(_UnreachableCurrency, offline=True)
-        self.assertEqual(rc, 0)
+        emitted = self._run(_UnreachableCurrency, offline=True)
+        self.assertTrue(emitted["ok"])
         self.assertEqual(emitted["status"], "unknown")
         self.assertEqual(emitted["warnings"], [], "离线是用户显式选择，不靠 warning 兜底")
         self.assertEqual(emitted["currency_check"]["state"], "offline")
@@ -302,8 +290,8 @@ class CiteOfflineTest(_CiteCase):
 
 class CiteStatusWarningsTest(_CiteCase):
     def test_superseded_status_still_warns(self):
-        rc, emitted = self._run(_SupersededCurrency)
-        self.assertEqual(rc, 0)
+        emitted = self._run(_SupersededCurrency)
+        self.assertTrue(emitted["ok"])
         self.assertEqual(emitted["status"], "superseded")
         self.assertTrue(any("superseded" in w for w in emitted["warnings"]))
         self.assertIn("GB 1-2022", " ".join(emitted["warnings"]))
@@ -320,8 +308,8 @@ class CiteCompletenessTest(_CiteCase):
     """W3/P1-4：时效结果不完整时，cite 必须告警且不能冒充权威否定结论。"""
 
     def test_incomplete_result_warns_and_is_not_verified(self):
-        rc, emitted = self._run(_IncompleteCurrency)
-        self.assertEqual(rc, 0)
+        emitted = self._run(_IncompleteCurrency)
+        self.assertTrue(emitted["ok"])
         self.assertEqual(emitted["status"], "current")
         self.assertEqual(emitted["currency_check"]["complete"], False)
         self.assertFalse(emitted["currency_check"]["verified"])
@@ -338,8 +326,8 @@ class CiteCompletenessTest(_CiteCase):
 
     def test_incomplete_empty_result_is_not_authoritative_no_record(self):
         # P1-4 的核心：不完整的空结果不能当"服务说没有"（那会变成 34 + 假阴性）
-        rc, emitted = self._run(_IncompleteEmptyCurrency)
-        self.assertEqual(rc, 0)
+        emitted = self._run(_IncompleteEmptyCurrency)
+        self.assertTrue(emitted["ok"])
         self.assertEqual(emitted["status"], "unknown")
         self.assertEqual(emitted["currency_check"]["state"], "ok")
         self.assertFalse(emitted["currency_check"]["verified"])
@@ -350,16 +338,16 @@ class CiteCompletenessTest(_CiteCase):
         self.assertEqual(cm.exception.exit, 32)
 
     def test_complete_result_is_verified_without_completeness_warning(self):
-        rc, emitted = self._run(_CompleteCurrency)
-        self.assertEqual(rc, 0)
+        emitted = self._run(_CompleteCurrency)
+        self.assertTrue(emitted["ok"])
         self.assertEqual(emitted["currency_check"]["complete"], True)
         self.assertTrue(emitted["currency_check"]["verified"])
         self.assertEqual(emitted["warnings"], [])
 
     def test_old_adapter_without_contract_is_treated_as_complete(self):
         # complete=None（老适配器没有完整性契约）：按 W3 的约定视作完整，不额外告警
-        rc, emitted = self._run(_FakeCurrency)
-        self.assertEqual(rc, 0)
+        emitted = self._run(_FakeCurrency)
+        self.assertTrue(emitted["ok"])
         self.assertNotIn("complete", emitted["currency_check"])
         self.assertTrue(emitted["currency_check"]["verified"])
         self.assertEqual(emitted["warnings"], [])
@@ -368,8 +356,8 @@ class CiteCompletenessTest(_CiteCase):
 class CiteConfidenceTest(_CiteCase):
     def test_confidence_follows_primary_mention(self):
         # P2-11：名称路径 target.confidence 仍是 unknown，但编号来自 parsed primary
-        rc, emitted = self._run(_FakeCurrency)
-        self.assertEqual(rc, 0)
+        emitted = self._run(_FakeCurrency)
+        self.assertTrue(emitted["ok"])
         self.assertEqual(emitted["confidence"], "parsed")
         self.assertEqual(emitted["warnings"], [])
 
@@ -420,8 +408,8 @@ class CiteConfidenceTest(_CiteCase):
         )
         persist_codes(self.store, 1, classify(text, "老年人照料设施建筑设计标准"), "老年人照料设施建筑设计标准")
         self.store.commit()
-        rc, emitted = self._run(_FakeCurrency)
-        self.assertEqual(rc, 0)
+        emitted = self._run(_FakeCurrency)
+        self.assertTrue(emitted["ok"])
         self.assertIn("JGJ/T 450-2018", emitted["cite"])
         self.assertEqual(emitted["confidence"], "parsed")
 
@@ -430,8 +418,8 @@ class CiteConfidenceTest(_CiteCase):
         self.addCleanup(tmp.cleanup)
         self.addCleanup(store.close)
         self.store = store
-        rc, emitted = self._run(_FakeCurrency)
-        self.assertEqual(rc, 0)
+        emitted = self._run(_FakeCurrency)
+        self.assertTrue(emitted["ok"])
         self.assertEqual(emitted["confidence"], "ambiguous")
         self.assertTrue(emitted["warnings"])
 
@@ -471,8 +459,8 @@ class CiteRefAsCodeFallbackTest(unittest.TestCase):
         )
         with mock.patch.object(cite_app, "resolve", return_value=self._target(store)), \
              mock.patch.object(cite_app, "check_currency", return_value=CurrencyCheck(CurrencyState.OFFLINE)):
-            rc = cite_app.run(store, args)
-        self.assertEqual(rc, 0)
+            emitted = cite_app.run(store, args)
+        self.assertTrue(emitted["ok"])
 
     def test_ref_not_code_still_31(self):
         store = self._store_no_code()
@@ -525,11 +513,9 @@ class CiteDbFallbackConfidenceTest(unittest.TestCase):
                 store=store, currency=NullCurrency(), sources={}, offline=True
             ),
         )
-        emitted = {}
         with mock.patch.object(cite_app, "resolve", return_value=self._target(store)), \
-             mock.patch.object(cite_app, "check_currency", return_value=CurrencyCheck(CurrencyState.OFFLINE)), \
-             mock.patch.object(cite_app.render, "emit", side_effect=lambda p: emitted.update(p)):
-            cite_app.run(store, args)
+             mock.patch.object(cite_app, "check_currency", return_value=CurrencyCheck(CurrencyState.OFFLINE)):
+            emitted = cite_app.run(store, args)
         self.assertTrue(emitted["warnings"], "非 parsed 兜底必须产生 warning")
         self.assertEqual(emitted["confidence"], "ambiguous")
 
@@ -538,7 +524,6 @@ class CiteDbFallbackConfidenceTest(unittest.TestCase):
         args.app_context = AppContext(store=store, currency=mock.Mock(), sources={}, offline=False)
         with mock.patch.object(cite_app, "resolve", return_value=self._target(store)), \
              mock.patch.object(cite_app, "check_currency", return_value=CurrencyCheck(CurrencyState.OFFLINE)), \
-             mock.patch.object(cite_app.render, "emit"), \
              self.assertRaises(AmbiguousCode):
             cite_app.run(store, args)
 
@@ -554,11 +539,9 @@ class CiteDbFallbackConfidenceTest(unittest.TestCase):
                 store=store, currency=NullCurrency(), sources={}, offline=True
             ),
         )
-        emitted = {}
         with mock.patch.object(cite_app, "resolve", return_value=self._target(store)), \
-             mock.patch.object(cite_app, "check_currency", return_value=CurrencyCheck(CurrencyState.OFFLINE)), \
-             mock.patch.object(cite_app.render, "emit", side_effect=lambda p: emitted.update(p)):
-            cite_app.run(store, args)
+             mock.patch.object(cite_app, "check_currency", return_value=CurrencyCheck(CurrencyState.OFFLINE)):
+            emitted = cite_app.run(store, args)
         self.assertEqual(emitted["confidence"], "parsed")
         self.assertEqual(emitted["warnings"], [])
 

@@ -14,7 +14,8 @@ from pathlib import Path
 from unittest import mock
 
 from guiju.application import AppContext
-from guiju.application.pull import _batch, _pull_one, _read_refs
+from guiju.application.pull import _batch, _pull_one
+from guiju.cli.commands.pull import _read_refs
 from guiju.domain.codes import Codes, Confidence, Mention, Role
 from guiju.errors import EXIT_OK
 
@@ -92,16 +93,17 @@ class BatchNonGuijuErrorTest(unittest.TestCase):
         source = mock.Mock()
         refs = ["GB ok", "GB boom", "GB also-ok"]
 
-        def fake_pull(store, args, ref, source, out_dir):
+        def fake_pull(store, args, ref, source, out_dir, *, events):
             if ref == "GB boom":
                 raise OSError("disk full")
             return {"ok": True, "exit": EXIT_OK, "code": ref, "path": "/p", "bytes": 1}
 
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch("guiju.application.pull._read_refs", return_value=refs), \
                 mock.patch("guiju.application.pull._pull_one", side_effect=fake_pull):
             args = argparse.Namespace(list="-", force=False, readable=False, out=tmp)
-            rc = _batch(store, args, source)
+            rc, payload = _batch(store, args, source, refs)
+            self.assertEqual(payload["done"], 3)
+            self.assertEqual(payload["results"][1]["outcome"], "internal")
         # 整批跑完 3 条，boom 那条记 internal/exit1 → severe → rc=1
         self.assertEqual(rc, 1)
 

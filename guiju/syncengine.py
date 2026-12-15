@@ -6,11 +6,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
 from collections.abc import Callable
 
 from .domain.announcement import classify_title
+from .ports.store import SyncStorePort
+from .runtime import now
 from .sources import registry
-from .store.sqlite import Store, now
 
 PageHook = Callable[[int, int, int, int, int], None]
 
@@ -26,7 +29,7 @@ def _classify(source, title: str) -> tuple[str, str]:
 
 
 def crawl(
-    store: Store,
+    store: SyncStorePort,
     *,
     page_size: int = 100,
     pages: int = 0,
@@ -53,6 +56,24 @@ def crawl(
     这些行不是重复行，raw_seen 可以用于完整判定；没有文档身份的重复行仍不能凑 total。
     """
     src = registry()[source]
+    try:
+        return _scan(store, src, page_size, pages, source, on_page)
+    except Exception:
+        # 自动刷新还会提交冷却时间，不能让失败的发布随之落库。
+        try:
+            store.rollback()
+            if getattr(src, "has_documents", False):
+                store.set_meta(f"sync:{source}:complete", "0")
+                store.set_meta(f"sync:{source}:reason", "refresh_failed")
+                store.commit()
+        except Exception:
+            # 只读、锁或磁盘满时保留原始异常，不留下半条失败标记。
+            with contextlib.suppress(Exception):
+                store.rollback()
+        raise
+
+
+def _scan(store: SyncStorePort, src, page_size: int, pages: int, source: str, on_page: PageHook | None) -> dict:
     page = 1
     new_total = 0
     new_documents = 0
@@ -61,7 +82,7 @@ def crawl(
     plain_duplicate_rows = 0
     saw_duplicate_page = False
     seen_urls: set[str] = set()
-    ann_ids: dict[str, int] = {}
+    pending: dict[str, tuple[str, str, str, str]] = {}
     documents_by_url: dict[str, dict[str, dict]] = {}
     best_total: int | None = None
     quiet_pages = 0
@@ -82,6 +103,10 @@ def crawl(
                 page_total = int(page_total)
             except (TypeError, ValueError):
                 page_total = 0
+            if has_documents and best_total is not None and page_total != best_total:
+                # 翻页时目录发生变动，不能根据混合结果回收旧文档。
+                reason = "total_changed"
+                break
             if page_total:
                 best_total = page_total if best_total is None else max(best_total, page_total)
             elif not items and best_total is None and seen == 0:
@@ -97,14 +122,14 @@ def crawl(
                 complete = False
                 reason = "empty_page_before_total"
             elif best_total == 0:
-                complete = True
-                reason = "empty_catalog"
+                complete = not (has_documents and store.count_documents(source))
+                reason = "empty_catalog" if complete else "unexpected_empty_catalog"
             else:
                 complete = True
                 reason = "empty_page"
             break
 
-        if any(item.get("documents") for item in items):
+        if any("documents" in item for item in items):
             has_documents = True
         fresh = 0
         page_seen = 0
@@ -118,39 +143,28 @@ def crawl(
                 seen += 1
                 page_seen += 1
                 name, category = _classify(src, item["title"])
-                ann_id, is_new = store.upsert_announcement(
-                    url, item["date"], item["title"], name, category
-                )
-                ann_ids[url] = ann_id
-                fresh += int(is_new)
-            else:
-                ann_id = ann_ids.get(url)
-                if ann_id is None:
-                    existing = store.get_ann_by_url(url)
-                    if existing is not None:
-                        ann_id = int(existing["id"])
-                        ann_ids[url] = ann_id
+                fields = (item["date"], item["title"], name, category)
+                if has_documents:
+                    # 全量源先收齐所有页。进度仅作预估，发布时按实际插入计数。
+                    pending[url] = fields
+                    fresh += int(store.get_ann_by_url(url) is None)
+                else:
+                    _, is_new = store.upsert_announcement(url, *fields)
+                    fresh += int(is_new)
 
-            docs = item.get("documents") or []
-            new_doc_for_url = False
             bucket = documents_by_url.setdefault(url, {})
-            if ann_id is not None:
-                for doc in docs:
-                    key = str(doc.get("doc_key") or "").strip()
-                    if not key:
-                        # 没有稳定身份的文档不能落库，也不能拿来证明完整。
-                        continue
-                    if key not in bucket:
-                        bucket[key] = doc
-                        new_doc_for_url = True
-                    _, is_new_doc = store.upsert_document(ann_id, doc)
-                    new_documents += int(is_new_doc)
-            if new_doc_for_url:
+            previous = len(bucket)
+            for doc in item.get("documents") or []:
+                key = str(doc.get("doc_key") or "").strip()
+                if key:
+                    bucket.setdefault(key, doc)
+            if len(bucket) > previous:
                 page_new_docs += 1
             elif not is_new_url:
                 plain_duplicate_rows += 1
-        store.commit()
-        new_total += fresh
+        if not has_documents:
+            store.commit()
+            new_total += fresh
 
         # 只有"没有新 URL 且没有新文档"才是真正的重复页；同一 URL 下的
         # 新分册仍是进展，不能把 549 行里的有效文档行误判成重复页。
@@ -208,16 +222,20 @@ def crawl(
         page += 1
 
     if complete and not truncated:
-        # 只有真正看完全部原始行才允许回收旧文档。previous_complete 是增量
-        # 提前收工（只扫了前两页），此时替换会删掉后面没扫到的分册。
-        full_rows = best_total is not None and raw_seen >= best_total
-        if full_rows:
+        if best_total is not None and raw_seen >= best_total:
             store.set_meta(f"sync:{source}:unique", str(seen))
-            for url, docs in documents_by_url.items():
-                ann_id = ann_ids.get(url)
-                if ann_id is not None:
-                    # 空集合也要替换：完整抓取证明该公告当前没有文档，旧行应回收。
-                    store.replace_documents(ann_id, list(docs.values()))
+            if has_documents:
+                incoming = {(url, key) for url, docs in documents_by_url.items() for key in docs}
+                store.reconcile_catalog_documents(source, incoming)
+                members = set()
+                for url, fields in pending.items():
+                    ann_id, fresh_ann = store.upsert_announcement(url, *fields)
+                    new_total += int(fresh_ann)
+                    for key, doc in documents_by_url[url].items():
+                        _, fresh_doc = store.upsert_document(ann_id, doc)
+                        new_documents += int(fresh_doc)
+                        members.add((ann_id, key))
+                store.set_meta(f"sync:{source}:members", json.dumps(sorted(members), ensure_ascii=False))
         stamp = now()
         store.set_meta(f"sync:{source}:complete", "1")
         store.set_meta(f"sync:{source}:reason", reason)

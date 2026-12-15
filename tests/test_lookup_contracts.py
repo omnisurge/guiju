@@ -413,7 +413,11 @@ class ApplicationExplicitInjectionContractTest(unittest.TestCase):
         store = Store(Path(tmp.name) / "c.db")
         self.addCleanup(store.close)
         args = argparse.Namespace(ref="GB 50016-2014", clause=None, strict=False, offline=False)
-        with mock.patch.object(cite_app, "run", return_value=0) as app_run:
+        result = {"cite": "《某标准》GB 50016-2014", "warnings": []}
+        with (
+            mock.patch.object(cite_app, "run", return_value=result) as app_run,
+            mock.patch.object(cite_cli.render, "out"),
+        ):
             rc = cite_cli.run(store, args)
         self.assertEqual(rc, 0)
         app_run.assert_called_once_with(store, args)

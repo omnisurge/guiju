@@ -16,7 +16,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from guiju import report as render
 from guiju.application import AppContext
 from guiju.application.pull import _pull_one
 from guiju.domain.announcement import classify_title, extract_names, match_name, names_of
@@ -233,10 +232,6 @@ class _FakeSource:
 class PullMultiNameTest(unittest.TestCase):
     """pull 的入口分流：按名称用该名称，按编号/ID 在标题多本时 33。"""
 
-    def setUp(self):
-        render.configure(as_json=True, quiet=True)
-        self.addCleanup(render.configure, as_json=False, quiet=False)
-
     def _target(self, row, via):
         ann = {
             "id": row["id"],
@@ -273,7 +268,6 @@ class PullMultiNameTest(unittest.TestCase):
             mock.patch("guiju.application.pull.sha256_file", return_value="0" * 64),
             mock.patch("guiju.application.pull.sha256_bytes", return_value="key"),
             mock.patch("os.replace"),
-            mock.patch("guiju.application.pull.render.warn"),
         ):
             if expect_ambiguous:
                 with self.assertRaises(AmbiguousAttachment) as cm:
@@ -318,8 +312,6 @@ class PullRealStoreTest(unittest.TestCase):
     """P1-A/P1-B：多名称 pull 的编号归属与 33 前不写库，必须用真实 Store 验证。"""
 
     def setUp(self):
-        render.configure(as_json=True, quiet=True)
-        self.addCleanup(render.configure, as_json=False, quiet=False)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.store = Store(Path(self.tmp.name) / "c.db")
@@ -351,7 +343,6 @@ class PullRealStoreTest(unittest.TestCase):
             mock.patch("guiju.application.pull.sha256_file", return_value="0" * 64),
             mock.patch("guiju.application.pull.sha256_bytes", return_value="key"),
             mock.patch("os.replace"),
-            mock.patch("guiju.application.pull.render.warn"),
         ):
             if expect_error is not None:
                 with self.assertRaises(expect_error) as cm:
@@ -400,7 +391,6 @@ class PullRealStoreTest(unittest.TestCase):
             def lookup(self, code):
                 return []
 
-        emitted = {}
         args = argparse.Namespace(
             ref=MULTI["names"][1],
             clause="",
@@ -409,11 +399,8 @@ class PullRealStoreTest(unittest.TestCase):
             format="json",
             app_context=AppContext(store=self.store, currency=EmptyCurrency(), sources={}),
         )
-        with (
-            mock.patch.object(cite_app, "resolve", return_value=target),
-            mock.patch.object(cite_app.render, "emit", side_effect=lambda p: emitted.update(p)),
-        ):
-            cite_app.run(self.store, args)
+        with mock.patch.object(cite_app, "resolve", return_value=target):
+            emitted = cite_app.run(self.store, args)
         self.assertTrue(emitted["cite"].startswith(f"《{MULTI['names'][1]}》"))
         self.assertEqual(emitted["code"], "GB 2-2020")
         self.assertEqual(emitted["confidence"], "parsed")
@@ -422,7 +409,6 @@ class PullRealStoreTest(unittest.TestCase):
         by_code = self._target("code_local", "GB 2-2020")
         by_code["code_key"] = "GB2-2020"
         by_code["code_display"] = "GB 2-2020"
-        emitted2 = {}
         args2 = argparse.Namespace(
             ref="GB 2-2020",
             clause="",
@@ -431,11 +417,8 @@ class PullRealStoreTest(unittest.TestCase):
             format="json",
             app_context=AppContext(store=self.store, currency=EmptyCurrency(), sources={}),
         )
-        with (
-            mock.patch.object(cite_app, "resolve", return_value=by_code),
-            mock.patch.object(cite_app.render, "emit", side_effect=lambda p: emitted2.update(p)),
-        ):
-            cite_app.run(self.store, args2)
+        with mock.patch.object(cite_app, "resolve", return_value=by_code):
+            emitted2 = cite_app.run(self.store, args2)
         self.assertTrue(emitted2["cite"].startswith(f"《{MULTI['names'][1]}》"))
 
     def test_ambiguous_33_does_not_touch_existing_mentions(self):

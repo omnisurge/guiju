@@ -7,11 +7,11 @@ import argparse
 from ... import report as render
 from ...application.sources import build_sources
 from ...errors import BadUsage
+from ...ports.store import StorePort
 from ...sources import registry
-from ...store.sqlite import Store
 
 
-def run(store: Store, args: argparse.Namespace) -> int:
+def run(store: StorePort, args: argparse.Namespace) -> int:
     probe = bool(getattr(args, "probe", False))
     offline = bool(getattr(args, "offline", False))
     if probe and offline:
