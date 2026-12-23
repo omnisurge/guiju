@@ -1,0 +1,67 @@
+{
+  "ok": true,
+  "passed": 11,
+  "total": 11,
+  "checks": [
+    {
+      "name": "systemd active",
+      "ok": true,
+      "detail": "active"
+    },
+    {
+      "name": "health ok",
+      "ok": true,
+      "detail": "{\"ok\": true}"
+    },
+    {
+      "name": "initialize 版本",
+      "ok": true,
+      "detail": "1.6.2"
+    },
+    {
+      "name": "initialize instructions",
+      "ok": true,
+      "detail": "1404 字符（下限 500）"
+    },
+    {
+      "name": "tools/list 五个只读工具",
+      "ok": true,
+      "detail": "announcement,atlas_search,batch,query,verify"
+    },
+    {
+      "name": "query GB 55037-2022 = current",
+      "ok": true,
+      "detail": "GB 55037-2022\tcurrent\t建筑防火通用规范\t2023-06-01\tcsres"
+    },
+    {
+      "name": "query 16G101-1 = superseded",
+      "ok": true,
+      "detail": "16G101-1\tsuperseded\t混凝土结构施工图平面整体表示方法制图规则和构造详图（现浇混凝土框架、剪力墙、梁、板）\t2016-09-01\tchinabuilding\treplaced_by=22G101-1"
+    },
+    {
+      "name": "atlas_search 目录可用",
+      "ok": true,
+      "detail": "total=3 catalog_total=4252"
+    },
+    {
+      "name": "announcement 拒绝图集正文",
+      "ok": true,
+      "detail": "exit=30 verdict=copyright_atlas"
+    },
+    {
+      "name": "数据文件未被部署改动",
+      "ok": true,
+      "detail": "{\"/var/lib/guiju/catalog.db\": {\"size\": 2179072, \"sha256\": \"8da17ee1067ebfe5620fad9f9862b1f593c1e4cbc9a5818aa5d0cdb71611f939\"}, \"/var/lib/guiju/atlas-catalog.json\": {\"size\": 1088317, \"sha256\": \"6e2515f2cf5a569ef9ab4de95010f91b3df65b0b6447e4383a06cd17d7f85f86\"}}"
+    },
+    {
+      "name": "公网 health 无凭据 401",
+      "ok": true,
+      "detail": "401"
+    }
+  ],
+  "target": "1.6.2",
+  "previous": "1.6.1",
+  "backup_dir": "/opt/guiju/backup-1.6.1-20261223-143229",
+  "timestamp": "20261223-143229",
+  "public_health_status": 401
+}
