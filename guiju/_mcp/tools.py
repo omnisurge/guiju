@@ -7,7 +7,9 @@ import sys
 import threading
 from pathlib import Path
 
+from ..application.verification import VerificationRequest
 from ..domain.currency import Record
+from ..domain.currency_evidence import CurrencyEvidence
 from ..errors import ComplianceDenied, GuijuError, NeedsHuman, NoAttachment
 from ..ports.currency import McpCurrencyPort
 from ..runtime import default_catalog_path
@@ -20,6 +22,7 @@ TOOLS = (
             "查询规范或标准图集现行状态（支持国标GB/行标JGJ/CJJ/JTG/地方标DB、"
             "上海地标DG/TJ08/DB31，以及标准图集如22G101-1/16G101-1/粤25G/T116/21ZJ111）："
             "输入编号，返回全部命中版本、统一状态与替代号（replaced_by）。"
+            "只核验版本状态、替代关系和本次结果完整性；不核验具体条款效力。"
         ),
         "inputSchema": {
             "type": "object",
@@ -32,6 +35,7 @@ TOOLS = (
         "description": (
             "核验规范或标准图集状态（jl-docx code_refs 用，支持国标/行标/上海地标及标准图集）："
             "第一段严格返回 code<TAB>status。"
+            "该状态是版本层结论，不代表任何具体条款已经核验。"
         ),
         "inputSchema": {
             "type": "object",
@@ -44,6 +48,8 @@ TOOLS = (
         "description": (
             "批量盘点规范与标准图集清单：仅接受内联 codes[] 编号数组"
             "（1.3.0 起已移除服务端文件路径模式；支持国行标/上海地标/图集混排）。"
+            "只汇总版本状态，不推断条款效力。"
+            "成功响应的最后一个文本块是 JSON，含按输入顺序排列的 items 和分口径统计 summary。"
         ),
         "inputSchema": {
             "type": "object",
@@ -124,30 +130,10 @@ def _as_error(exc: GuijuError) -> dict:
     return _text_result(json.dumps(exc.payload(), ensure_ascii=False), error=True)
 
 
-def _cache_status(source: object) -> dict | None:
+def _cache_status(source: CurrencyEvidence) -> dict | None:
     """从 query() 返回的不可变 Outcome 读取缓存/完整性状态；null 表示无告警。"""
-    stale = bool(getattr(source, "stale", False))
-    from_cache = bool(getattr(source, "from_cache", False))
-    age = getattr(source, "cache_age_days", None)
-    if age is None:
-        age_seconds = getattr(source, "cache_age", None)
-        if isinstance(age_seconds, (int, float)) and not isinstance(age_seconds, bool):
-            age = round(age_seconds / 86400.0, 2)
-    if isinstance(age, bool) or not isinstance(age, (int, float)) or not from_cache:
-        age = None
-    complete = getattr(source, "complete", None)
-    incomplete_reason = getattr(source, "incomplete_reason", "") or ""
-    fallback_source = getattr(source, "fallback_source", "") or ""
-    if not stale and not from_cache and complete is not False and not fallback_source:
-        return None
-    status: dict = {"stale": stale, "from_cache": from_cache, "cache_age_days": age}
-    if complete is False:
-        status["complete"] = False
-        if incomplete_reason:
-            status["incomplete_reason"] = str(incomplete_reason)
-    if fallback_source:
-        status["fallback_source"] = str(fallback_source)
-    return status
+    status = source.as_payload(include_upstream_error=False)
+    return status or None
 
 
 def _cache_warning_text(status: dict) -> str:
@@ -157,21 +143,9 @@ def _cache_warning_text(status: dict) -> str:
     return prefix + " " + json.dumps(status, ensure_ascii=False)
 
 
-def _query_result(backend: object, code: str) -> tuple[list[Record], object]:
-    """强制通过并发安全的 query(code) -> Outcome 获取结果。"""
-    query = getattr(backend, "query", None)
-    if not callable(query):
-        raise TypeError(
-            f"MCP 后端 {type(backend).__name__} 必须实现 query(code) -> Outcome"
-            "（1.3.0 已移除 lookup() 兼容路径）"
-        )
-    outcome = query(code)
-    rows = getattr(outcome, "results", None)
-    if rows is None:
-        raise TypeError(
-            f"MCP 后端 {type(backend).__name__}.query() 必须返回含 results 的 Outcome"
-        )
-    return list(rows), outcome
+def _query_result(backend: McpCurrencyPort, code: str) -> tuple[list[Record], CurrencyEvidence]:
+    evidence = VerificationRequest(backend, require_query=True).query(code)
+    return list(evidence.results), evidence
 
 
 class McpTools:
@@ -271,39 +245,66 @@ class McpTools:
         raw_codes = arguments.get("codes")
         if not isinstance(raw_codes, list) or any(not isinstance(c, str) for c in raw_codes):
             return _error_result("codes 必须是字符串数组")
-        codes = [c.strip() for c in raw_codes if c.strip()]
+        codes = [(index, raw, raw.strip()) for index, raw in enumerate(raw_codes) if raw.strip()]
         if not codes:
             return _error_result("codes 不能为空")
 
-        completed = skipped = failed = unmatched = 0
+        items: list[dict] = []
+        inputs = dict.fromkeys(("matched", "unknown", "unmatched", "incomplete", "failed"), 0)
+        known = unknown = legacy_unmatched = 0
         warnings: list[dict] = []
         replacements: list[dict] = []
-        for code in codes:
+        request = VerificationRequest(self.backend, require_query=True)
+        for index, raw, code in codes:
+            item = {"index": index, "input": raw, "query": code}
+            items.append(item)
             try:
-                rows, state = _query_result(self.backend, code)
+                state = request.query(code)
+                rows = state.results
             except ComplianceDenied:
                 # 40 是硬停止：不得继续查询后续编号。
                 raise
-            except GuijuError:
-                failed += 1
+            except GuijuError as exc:
+                item.update(state="failed", versions=[], source=None, evidence=None, error={
+                    "exit": exc.exit, "reason": exc.reason, "error": exc.message,
+                })
+                inputs["failed"] += 1
                 continue
             status = _cache_status(state)
             if status:
                 warnings.append({"code": code, **status})
             if not rows:
-                unmatched += 1
-                continue
+                legacy_unmatched += 1
+            row_unknown = sum(row.status == "unknown" for row in rows)
+            unknown += row_unknown
+            known += len(rows) - row_unknown
+            if state.complete is False:
+                item_state = "incomplete"
+            elif not rows:
+                item_state = "unmatched"
+            else:
+                item_state = "unknown" if row_unknown == len(rows) else "matched"
+            inputs[item_state] += 1
+            versions = []
             for row in rows:
-                if getattr(row, "replaced_by", ""):
-                    replacements.append(
-                        {"query": code, "code": row.code, "replaced_by": row.replaced_by}
-                    )
-                if row.status == "unknown":
-                    skipped += 1
-                else:
-                    completed += 1
+                version = row.as_payload()
+                if row.replaces:
+                    version["replaces"] = row.replaces
+                versions.append(version)
+                if row.replaced_by:
+                    replacements.append({"query": code, "code": row.code, "replaced_by": row.replaced_by})
+            item.update(
+                state=item_state, versions=versions, source=state.source,
+                evidence={
+                    "stale": state.stale, "from_cache": state.from_cache, "cache_age_days": state.cache_age_days,
+                    **(status or {}),
+                    "complete": state.complete, "empty_authoritative": state.empty_authoritative,
+                    "insecure_transport": state.insecure_transport,
+                    "truncated": state.truncated, "has_more": state.has_more,
+                },
+            )
         result = _text_result(
-            f"总数 {len(codes)} | 完成 {completed} | 跳过 {skipped} | 失败 {failed} | 无源 {unmatched}"
+            f"总数 {len(codes)} | 完成 {known} | 跳过 {unknown} | 失败 {inputs['failed']} | 无源 {legacy_unmatched}"
         )
         if warnings or replacements:
             extra: dict = {}
@@ -315,6 +316,16 @@ class McpTools:
                 "type": "text",
                 "text": json.dumps(extra, ensure_ascii=False),
             })
+        result["content"].append({
+            "type": "text",
+            "text": json.dumps({
+                "items": items,
+                "summary": {
+                    "inputs": {"total": len(items), **inputs},
+                    "versions": {"total": known + unknown, "known": known, "unknown": unknown},
+                },
+            }, ensure_ascii=False),
+        })
         return result
 
     def _announcement(self, arguments: dict) -> dict:
@@ -336,19 +347,23 @@ class McpTools:
                 json.dumps(exc.payload(), ensure_ascii=False), error=True
             )
         from ..application import resolve as lookup
+        from ..application.source_routing import ATTACHMENTS, route_announcement, supports
         from ..domain import announcement, availability
         from ..domain import attachment as att_domain
+        from ..domain.book_selection import NAME_VIAS, book_for_code, codes_for_book
+        from ..domain.codes import classify, normalize_key
         from ..sources import registry
 
         try:
+            sources = registry()
             with self._store_lock:
                 # 契约是"只回元数据、不落盘"：allow_network=False 堵死 resolve 里唯一的写分支
                 # （拉详情页 + persist_codes），只读代理仅放行目录查询。
                 # 仅在本地 SQLite 读写期持锁，source.detail() 网络抓取移至锁外。
                 ro = self._ann_store()
                 target = lookup.resolve(
-                    ro, ref, currency=self.backend, allow_network=False,
-                    sources=registry())
+                    ro, ref, currency=VerificationRequest(self.backend, require_query=True), allow_network=False,
+                    sources=sources)
                 ann = dict(target["ann"])
                 try:
                     documents = ro.documents_for(int(ann["id"]))
@@ -356,11 +371,10 @@ class McpTools:
                     # 旧库/测试替身没有文档层时降级为空列表，不阻断公告查询。
                     documents = []
             window = availability.state(ann["published_on"])
-            source_id = lookup.source_of(ann["url"])["id"]
-            source = registry().get(source_id)
-            if source is None:
-                # 公告 URL 的 host 不在源表（_SOURCE_HOSTS）里：宁可显式报错
-                # 也不能静默拿 mohurd 去解析一个根本不是它的页面结构。
+            route = route_announcement(ann["url"], sources)
+            source_id, source = route.source_id, route.source
+            if route.reason != "api_only" and (source is None or not supports(source, ATTACHMENTS)):
+                # 未知或未装配的来源绝不退到其他站点解析器。
                 raise NeedsHuman(
                     f"公告页归属站点无法识别（source_id={source_id}，url={ann['url']}）",
                     hint="目标公告域名尚未纳入已知官方源映射，请携带该公告链接与错误输出上报维护者",
@@ -368,17 +382,23 @@ class McpTools:
             names = announcement.names_of(ann["title"], ann["doc_name"])
             picked_name = ann["doc_name"] or ""
             ref_name = ""
-            if target.get("via") in ("name", "name_current_version"):
+            if target.get("via") in NAME_VIAS:
                 chosen, _matched = announcement.match_name(names, ref)
                 if chosen:
                     picked_name = ref_name = chosen
             choice = None
             candidates: list = []
-            if getattr(source, "api_mode", False):
+            if route.reason == "api_only":
                 # API 源没有公告页可抓（shzjw）：正文链接在检索结果里，不在页面上
                 verdict = "api_mode"
             else:
-                html, _ = source.detail(ann["url"])
+                html, text = source.detail(ann["url"])
+                if len(names) > 1 and not ref_name and target.get("via") not in NAME_VIAS and target.get("code_key"):
+                    key = normalize_key(target["code_key"])
+                    codes = classify(text, picked_name)
+                    inferred = book_for_code(codes, names, key)
+                    if inferred and codes_for_book(codes, names, inferred).primary_key == key:
+                        picked_name = ref_name = inferred
                 atts = source.attachments(html)
                 picked = att_domain.pick(
                     atts, names, ref_name=ref_name, announcement_title=ann["title"])

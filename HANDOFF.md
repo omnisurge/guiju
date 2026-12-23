@@ -1,7 +1,7 @@
 # 规矩 guiju — 交接文档
 
 > 一句话：从官方站点取工程建设标准的**目录 + 正文 + 引用串 + 现行状态**，只搬运与校验，不生产内容。
-> 状态：**v1.6.1 已发布**（2026-12-15；tag v1.6.1，发布提交为 tag 指向的发布提交；发版记录 [docs/audit/release-1.6.1-20261215.md](docs/audit/release-1.6.1-20261215.md)）。单测 **1406 项**、Python 3.10/3.13 与本地 CI 全绿；完整联网 e2e 39/39；发布页 https://github.com/omnisurge/guiju/releases/tag/v1.6.1。
+> 状态：**v1.6.2 发布候选**。发布与部署以[验收记录](docs/ACCEPTANCE.md)和[发版审计](docs/audit/release-1.6.2-20261223.md)为准。上一正式版为 v1.6.1。
 > 本文件包含版本历史记录；历史行中的 cmd/mcp、NAS spec-currency 是当时事实，不代表当前运行形态。当前形态见 [docs/README.md](docs/README.md)。
 > ADR 0001–0008 均已关闭（v1.5.0 开发/使用态约束与技能解耦及跨 Harness 分发见 [docs/adr/0008-agent-skills-and-usage-decoupling.md](docs/adr/0008-agent-skills-and-usage-decoupling.md)，索引见 [docs/adr/README.md](docs/adr/README.md)）；当前时效只使用 **native**，`GUIJU_CURRENCY` 只认 `native[:off|dir]` / `off`。香港部署状态以最新部署回执为准。
 
@@ -19,7 +19,7 @@
 | `docs/adr/0002-merge-into-one-product.md` | 已关闭（历史决策记录；不再作为施工依据） | 维护者 |
 | `docs/adr/0003-catalog-self-refresh.md` | 目录自保鲜（无 cron/launchd）与 `catalog` 反馈契约 | 维护者 |
 | `docs/ACCEPTANCE.md` | 验收记录（可复跑 `scripts/e2e.py`） | 所有人 |
-| `CHANGELOG.md` | 版本变更（1.6.1 及历史） | 所有人 |
+| `CHANGELOG.md` | 当前版本及历史变更 | 所有人 |
 | 本文件 | 交接状态与"已验证/别重犯"的事实清单 | 接手人 |
 
 ## 一、现在怎么跑

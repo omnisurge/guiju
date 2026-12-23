@@ -122,8 +122,8 @@
     {
       "id": "agents-12",
       "file": "AGENTS.md",
-      "sha256": "d9e5e075716782310cfb9d2d0a9a8daab48b9abf5caef31bfc72030567fa3d02",
-      "excerpt": "- 发版冻结、跨模块/契约改动或 ADR 收口前，按 [red-team-review](.agents/skills/red-team-review/SKILL.md) 执行：每条缺陷给文件:行号与触发路径，举证不了就输出「通过」，禁止风",
+      "sha256": "f4888a7ac7a6d039bad23d98a905b33d0793a8e18c649915e3ef19ca8ededca3",
+      "excerpt": "- 发版冻结、跨模块/契约改动或 ADR 收口前，按全局技能 `red-team-review` 执行：每条缺陷给文件:行号与真实可达触发路径，举证不了就输出「通过」，禁止风格、命名与主观防御建议。",
       "kind": "judgment",
       "why_not_gate": "发版前是否做红队审查属于过程纪律；审查质量没有可机器判定的客观阈值。",
       "ablation": "policy"
@@ -131,8 +131,8 @@
     {
       "id": "agents-13",
       "file": "AGENTS.md",
-      "sha256": "03f9490c88c13a0ae3f7618c1af966921cf5e7bf106556dcf3fabb1faf98ace8",
-      "excerpt": "- 修复后对 diff 再做一轮轻量复查，直到输出「通过」。",
+      "sha256": "84db03838ec5d8fc0ac65d63161f38aff18fc074749004c5acaa36c144cea748",
+      "excerpt": "- 修复后对 diff 做轻量复查直到输出「通过」；修-审自动闭环上限 3 轮，同一局部逻辑连续 2 轮爆新边界时优先做设计减法或向所有者汇报定级，不继续叠状态机。",
       "kind": "judgment",
       "why_not_gate": "复查看的是修复引入的新风险，无法用固定断言判定「复查是否到位」。",
       "ablation": "policy"

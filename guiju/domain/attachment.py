@@ -113,8 +113,8 @@ def pick(
     """裁定正文附件。返回 Pick，调用方据 verdict 决定继续还是报错。
 
     target_names 是公告标题里的全部名称（单个字符串等价于只有一本）；
-    ref_name 是用户**按名称**查询时给的名字 —— 只有它能指明多本书里的哪一本。
-    ref_name 为空（按编号/公告ID/URL 查询）而标题含多本书时，报 33 交人，
+    ref_name 是用户输入的名称，或由应用层依据正文证据选定的书名。
+    ref_name 为空而标题含多本书时，报 33 交人，
     不用 doc_name 兜底。
     """
     if any(w in (announcement_title or "") for w in NOT_APPLICABLE_WORDS):

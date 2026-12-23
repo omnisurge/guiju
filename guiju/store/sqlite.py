@@ -799,6 +799,10 @@ def persist_codes(
         )
     store.db.execute("DELETE FROM mention WHERE ann_id=?", (ann_id,))
     for m in codes.mentions:
+        if m.code_key in codes.ambiguous_keys:
+            store.upsert_edition(m.code_key, m.code_display, None, Confidence.AMBIGUOUS.value)
+            store.add_mention(ann_id, m.code_key, m.role.value, m.evidence, confidence=Confidence.AMBIGUOUS.value)
+            continue
         if m.code_key != codes.primary_key:
             # 整体 ambiguous 时，即使单条角色看起来像 target/primary，也不能
             # 把它落成 parsed —— 否则 cite 会把多 target 的猜测重新变成确定引用。

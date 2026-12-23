@@ -1,6 +1,6 @@
 # guiju ADR 索引
 
-> 更新时间：2026-12-06
+> 更新时间：2026-12-23
 
 本目录只收 guiju 自己的 ADR。kb-system/ADR0048 不是本项目 ADR；它只作为外部 NAS 变更冻结约束被引用。
 
@@ -16,6 +16,10 @@
 | [0008](0008-agent-skills-and-usage-decoupling.md) | 开发态与使用态 Agent 约束/技能解耦及跨 Harness 分发 | **已关闭（1.5.0 已于 2026-11-27 正式发布；D1–D6 为现行契约）** | 对应 `docs/spec-1.5.0.md` S0–S4：双层净化守卫、`contract.md` 单一正文真源、`store/agent_receipts.py` 带外收据/`flock`、跨机认领与平滑升级、`EXIT_CONFLICT = 11`、显式 `guiju agent` 分发、MCP `initialize.instructions` 及 `hk` 升级/真实回退演练完成 |
 | [0009](0009-standard-documents-and-pull-routing.md) | 标准文档子表、分册消歧与默认源路由 | **已接受（2026-12-06 实施；未发版）** | 上海 549 份文档/537 个编号的文档层、pull 多文档 32/同名 `--doc-key`、默认源错配 2、status/search/which/MCP 文档字段；`SCHEMA_VERSION` 保持 2 |
 | [0010](0010-agent-cli-discovery-via-mcp.md) | Agent 使用面：MCP 暴露 CLI 命令目录（A 方案） | **已接受（2026-12-06 决策；待实施）** | 新增 `guiju commands --json`、MCP `initialize.instructions` 决策表与只读 `guiju://cli/commands` resource；不代跑 CLI、不新增工具；B/C 暂不做 |
+| [0011](0011-verification-scope-and-evidence.md) | CLI 与 MCP 共享核验证据，区分版本状态与条款效力 | **已实施（v1.6.2 候选）** | D1–D4 的核验结果、范围声明、批量明细和选书路由见 0012–0014 |
+| [0012](0012-verification-scope-contract.md) | 核验范围声明与条款未核验语义 | **已接受（2026-12-22，D2 实施）** | `cite` 增加 `verification_scope`；MCP 工具描述明确只给版本层结论，不推断条款效力 |
+| [0013](0013-mcp-batch-item-results.md) | MCP 批量核验逐项结果 | **已接受（2026-12-23，D3 实施）** | 保留摘要和告警位置，末尾追加逐项证据与两类统计 |
+| [0014](0014-announcement-book-selection.md) | 多书公告的编号与书名证据 | **已接受（D4 实施）** | 下载与引用共用选书证据，附件仍独立裁定 |
 
 ## 规则
 

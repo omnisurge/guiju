@@ -38,6 +38,12 @@ def run(store: StorePort, args: argparse.Namespace) -> int:
     render.emit(payload)
     if not render.is_json():
         render.out(payload["cite"])
+        if payload.get("clause"):
+            scope = payload["verification_scope"]["clause"]
+            if scope["state"] == "not_checked":
+                render.note("条款未核验。引用前请另查局部修订和废止公告。")
+            for notice in scope.get("notices", []):
+                render.note(f"条款受公告影响：{notice['evidence']}（{notice['url']}）")
         for warning in payload["warnings"]:
             render.warn(warning)
     return 0

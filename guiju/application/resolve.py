@@ -17,6 +17,8 @@ import contextlib
 import re
 
 from ..domain import atlas
+from ..domain.announcement import names_of
+from ..domain.book_selection import book_for_code, codes_for_book
 from ..domain.currency import QueryCancelled, Record
 from ..domain.currency_check import completeness_flags_of, completeness_of, empty_authoritative_of
 from ..domain.search import rank, tokens_of
@@ -34,33 +36,17 @@ from ..errors import (
 from ..files import sha256_bytes
 from ..ports.currency import CurrencyPort
 from ..ports.store import StorePort
+from . import source_routing
+from .verification import verify
 
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 _CODEISH = re.compile(r"^[A-Za-z]")
 _EXPLICIT_YEAR_RE = re.compile(r"-((?:19|20)\d{2})$")
 _DECISIVE_ROLES = ("primary", "target_of_revision")
 
-#: 候选里要写清"这条来自哪个源"：同名标准跨源存在（实测上海与国标有 19–20 条同名），
-#: 只给 ann_id 人能选，但看不出是住建部公告还是上海地标。
-_SOURCE_HOSTS = (
-    ("bzjg.zjw.sh.gov.cn", "shzjw", "上海"),
-    ("mohurd.gov.cn", "mohurd", "住建部"),
-)
-
-
-def _host_matches(host: str, needle: str) -> bool:
-    """主机精确匹配：允许子域（www.mohurd.gov.cn），禁止后缀伪装（mohurd.gov.cn.evil.com）。"""
-    return host == needle or host.endswith("." + needle)
-
-
 def source_of(url: str) -> dict:
-    host = (url or "").split("//")[-1].split("/")[0].lower()
-    # 去掉端口（bzjg.zjw.sh.gov.cn:9175）；IPv6 不是这些源的主机形态。
-    host = host.split(":")[0]
-    for needle, sid, label in _SOURCE_HOSTS:
-        if _host_matches(host, needle):
-            return {"id": sid, "label": label}
-    return {"id": "unknown", "label": "未知源"}
+    """兼容出口：源映射的唯一实现在 source_routing（候选展示与详情路由共用）。"""
+    return source_routing.source_of(url)
 
 
 def _require_sources(sources: object | None):
@@ -233,19 +219,25 @@ def _pick_current_version(
             code_key = cached[0]["code_key"]
         elif allow_network:
             src_map = _require_sources(sources)
+            route = source_routing.route_announcement(ann["url"], src_map)
+            if route.source is None:
+                # 公告归属源没有详情能力（API-only / 未知 host）：不许换别的解析器硬抓，
+                # 也不把“无法核实”记成“源不可达”。
+                continue
             attempts += 1
             try:
-                # 详情页按 URL 归属源路由（M4）：不假设候选都来自 mohurd，
-                # 与 mcp.py 的同一写法对齐。
-                sid = source_of(ann["url"])["id"]
-                source = src_map.get(sid) or src_map["mohurd"]
+                source = route.source
                 html, text = source.detail(ann["url"])
                 digest = sha256_bytes(html.encode("utf-8"))
                 record_hash = getattr(store, "record_body_hash", None)
                 if callable(record_hash):
                     with contextlib.suppress(Exception):
-                        record_hash(int(ann["id"]), digest, source=sid)
-                has_attachment = bool(source.attachments(html))
+                        record_hash(int(ann["id"]), digest, source=route.source_id)
+                has_attachment = (
+                    bool(source.attachments(html))
+                    if source_routing.supports(source, source_routing.ATTACHMENTS)
+                    else None
+                )
             except (NeedsHuman, ComplianceDenied, QueryCancelled):
                 # 契约错误不是"这条公告抓取失败"：50/40/取消必须冒到 CLI 决策表，
                 # 绝不能用 continue 降级成 32 歧义或漏候选。
@@ -284,10 +276,11 @@ def _pick_current_version(
 
     try:
         for v in versions:
-            records = currency.lookup(v["code_key"])
+            evidence = verify(currency, v["code_key"])
+            records = list(evidence.results)
             # 不完整的时效结果不能定版：没取全时"没有 current"可能是漏记录，
             # 交给 32 让人工选比静默选错版本安全（W3-4）。
-            complete, insecure, truncated, has_more, _reason = completeness_flags_of(currency)
+            complete, insecure, truncated, has_more, _reason = completeness_flags_of(evidence)
             # 明文回退但结果完整（has_more 明确为 False、未截断）可以参与
             # 同名定版：csres 的 HTTPS 在本机不可用时只能走 HTTP；此时仍不写缓存，
             # _by_code 对非空明文继续 50。真正不完整（截断/未知 has_more）必须交 32。
@@ -399,14 +392,15 @@ def _by_code(
 
     # ---- 本地没有这份映射：问权威时效服务要名称，再按名称找公告（不再需要 index）
     try:
-        records = currency.lookup(ref)
+        evidence = verify(currency, ref)
+        records = list(evidence.results)
     except SourceUnreachable as exc:
         raise SourceUnreachable(
             f"编号 {ref} 的权威名称取不到：{exc}",
             hint="检查时效服务是否可达（GUIJU_CURRENCY 应为 native）；或加 --offline 后改用 guiju search 按名称查",
         ) from None
-    complete, incomplete_reason = completeness_of(currency)
-    empty_authoritative = empty_authoritative_of(currency)
+    complete, incomplete_reason = completeness_of(evidence)
+    empty_authoritative = empty_authoritative_of(evidence)
     best_record = _pick_record(records, key)
     if best_record is None or not best_record.name:
         if not records and complete is False and empty_authoritative:
@@ -488,7 +482,11 @@ def _by_code(
         verified = _verify_by_primary_code(
             store, hits[:_VERIFY_MAX], key, fetch_detail, sources=sources
         )
-        if verified:
+        if verified is None:
+            # 候选公告的归属源没有详情能力：这是“未核实”，不是“编号对不上”。
+            # 保留候选，交给下面的 32 / 按名称匹配结果，禁止伪造 31。
+            pass
+        elif verified:
             hits = verified
             ids = {h.entry["id"] for h in hits}
         elif len(ids) == 1:
@@ -559,48 +557,53 @@ _VERIFY_MAX = 6
 
 def _verify_by_primary_code(
     store: StorePort, hits: list, key: str, fetch_detail=None, sources: object | None = None
-) -> list:
+) -> list | None:
     """候选不多时，逐条抓详情页看正文编号 —— 这是查证，不是猜测。
 
     实测：GB 55006-2021《钢结构通用规范》按名称命中 6 条公告；每页 1.2 秒即可确定
     哪一条的正文编号就是 GB 55006-2021。相比让用户手工翻 6 条，这个代价是值得的；
     超过 6 条则退回人工（32），不让"查证"退化成全库扫描。
+
+    返回 None 表示没有任何候选具备公告详情能力（例如全是上海 API 源）：
+    这不是“正文编号对不上”，调用方必须保留候选。
     """
-    from ..domain.codes import classify, normalize_key
+    from ..domain.codes import classify
 
     if len(hits) > _VERIFY_MAX:
         return []
     custom_fetch = fetch_detail is not None
-    if not custom_fetch:
-        src = _require_sources(sources)
-
-        def fetch_raw(url):
-            # 按 URL 归属源挑 detail（M4）：shzjw 类 api_mode 源没有公告页，
-            # 其 detail 缺失会走普通异常被跳过，不会拿 mohurd 解析器错抓。
-            sid = source_of(url)["id"]
-            source = src.get(sid) or src["mohurd"]
-            return sid, source.detail(url)
+    src = None if custom_fetch else _require_sources(sources)
 
     matched = []
     attempts = 0
+    skipped = 0
     unreachable = 0
     last_unreachable: SourceUnreachable | None = None
     for hit in hits:
         ann = store.get_ann(int(hit.entry["id"]))
         if ann is None:
             continue
+        route = None
+        if not custom_fetch:
+            route = source_routing.route_announcement(ann["url"], src)
+            if route.source is None:
+                # API-only / 注册表缺源 / host 未映射：不许换别的解析器硬抓，
+                # 这条候选保持“未核实”。
+                skipped += 1
+                continue
         attempts += 1
         try:
             if custom_fetch:
                 assert fetch_detail is not None
                 text = fetch_detail(ann["url"])
             else:
-                sid, (html, text) = fetch_raw(ann["url"])
+                assert route is not None and route.source is not None
+                html, text = route.source.detail(ann["url"])
                 digest = sha256_bytes(html.encode("utf-8"))
                 record_hash = getattr(store, "record_body_hash", None)
                 if callable(record_hash):
                     with contextlib.suppress(Exception):
-                        record_hash(int(ann["id"]), digest, source=sid)
+                        record_hash(int(ann["id"]), digest, source=route.source_id)
                         store.commit()
         except (NeedsHuman, ComplianceDenied, QueryCancelled):
             # 详情页的契约错误（站点改版/验证码/取消）必须按 50/40 上抛；
@@ -613,13 +616,19 @@ def _verify_by_primary_code(
         except Exception:
             continue
         codes = classify(text, ann["doc_name"] or "")
-        primary = normalize_key(codes.primary_key or "")
-        if primary and primary == key:
+        names = names_of(ann["title"], ann["doc_name"])
+        if len(names) > 1:
+            book = book_for_code(codes, names, key)
+            if book and codes_for_book(codes, names, book).primary_key == key:
+                matched.append(hit)
+        elif codes.primary_key == key:
             matched.append(hit)
     # 一条都没核实到、且每次抓取都是"源不可达"：这是 20（环境故障），
     # 继续静默会把挂站伪装成"正文编号都对不上"（31/32）。
     if not matched and attempts and attempts == unreachable and last_unreachable is not None:
         raise last_unreachable
+    if not matched and attempts == 0 and skipped:
+        return None
     return matched
 
 
@@ -711,11 +720,12 @@ def match_currency(records: list, key: str):
 
 
 def local_records(ref: str, sources: object | None = None) -> list:
-    """地方标准的时效记录：去问注册表里声明了 api_mode + find() 的源（M4）。
+    """地方标准的时效记录：问注册表里声明了时效查询能力的源（ADR 0011 D4）。
 
     localstatus.is_local_code 仍是"要不要走这条路"的前缀闸门（上海口径集中在
-    那一个常量里）；本函数只负责"去问谁"——源名不写死，新增 api_mode 源自动入列。
-    网络/解析失败按 GuijuError 上抛，由调用方决定是否降级。
+    那一个常量里）；本函数只负责"去问谁"——源名不写死，能力声明由
+    source_routing.supports 统一解释。网络/解析失败按 GuijuError 上抛，
+    由调用方决定是否降级。
     """
     from ..currency.shzjw import explicit_version
 
@@ -724,23 +734,32 @@ def local_records(ref: str, sources: object | None = None) -> list:
     # 写了版年（DG/TJ08-2007-2026）仍精确匹配，不混入其他版本。
     prefer_exact = explicit_version(ref)
     out = []
-    for source in _require_sources(sources).values():
-        if not getattr(source, "api_mode", False):
-            continue
-        find = getattr(source, "find", None)
-        if find is None:
-            continue
-        for hit in find(ref, prefer_exact=prefer_exact):
+    for source_id, source in source_routing.declared(sources, source_routing.CURRENCY):
+        for hit in source.find(ref, prefer_exact=prefer_exact):
             out.append(
                 Record(
                     code=hit["code"],
                     status=hit["status"],
                     name=hit.get("name") or "",
                     implement_date=hit.get("implement_on") or "",
-                    source=getattr(source, "id", ""),
+                    source=getattr(source, "id", source_id),
                 )
             )
     return out
+
+
+def local_currency_records(ref: str, sources: object | None = None) -> list:
+    """地方标准时效兜底的唯一应用层入口：which / cite 共用。
+
+    非地方编号返回空列表且不要求 sources（避免调用方为无关编号装配注册表）；
+    地方编号缺 sources 按显式注入契约抛 ValueError；合规拦截等 GuijuError
+    原样上抛，是否降级由入口决定。
+    """
+    from .. import localstatus
+
+    if not localstatus.is_local_code(ref):
+        return []
+    return local_records(ref, sources=sources)
 
 
 def _norm_name(name: str | None) -> str:

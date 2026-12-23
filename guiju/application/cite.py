@@ -1,22 +1,32 @@
-
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
 
-from .. import localstatus
-from ..domain.announcement import contains_name, match_name, names_of
+from ..domain.announcement import match_name, names_of
+from ..domain.book_selection import (
+    BOOK_ROLES,
+    NAME_VIAS,
+    book_from_evidence,
+    codes_with_book,
+    evidence_names,
+)
 from ..domain.cite import build_citation, normalize_clause
-from ..domain.currency_check import CurrencyCheck, CurrencyState, completeness_of
+from ..domain.currency_check import CurrencyCheck, CurrencyState
+from ..domain.verification_scope import names_clause_change, scope_payload
 from ..errors import (
     AmbiguousCode,
     BadUsage,
+    ComplianceDenied,
     GuijuError,
     NoCurrencyRecord,
     NotIndexed,
     SourceUnreachable,
 )
 from ..ports.store import StorePort
-from .resolve import local_records, match_currency, ref_is_code, resolve, source_of
+from .resolve import local_currency_records, match_currency, ref_is_code, resolve
+from .source_routing import route_announcement, source_of
+from .verification import VerificationRequest, verify
 
 
 def check_currency(
@@ -37,9 +47,7 @@ def check_currency(
     if offline:
         return CurrencyCheck(CurrencyState.OFFLINE)
     if not code_display:
-        return CurrencyCheck(
-            CurrencyState.NO_RECORD, message="编号未核实：本引用无从做现行性校验"
-        )
+        return CurrencyCheck(CurrencyState.NO_RECORD, message="编号未核实：本引用无从做现行性校验")
     if currency is None:
         raise ValueError("application.cite.check_currency 需要显式注入 currency")
 
@@ -49,10 +57,10 @@ def check_currency(
     complete: bool | None = None
     incomplete_reason = ""
     try:
-        port = currency
-        records = tuple(port.lookup(code_display))
-        complete, incomplete_reason = completeness_of(port)
-        if bool(getattr(port, "stale", False)):
+        evidence = verify(currency, code_display)
+        records = evidence.results
+        complete, incomplete_reason = evidence.complete, evidence.incomplete_reason
+        if evidence.stale:
             state = CurrencyState.UNREACHABLE
             message = "时效服务不可达：本引用基于旧缓存，未做现行性校验"
     except SourceUnreachable:
@@ -62,11 +70,15 @@ def check_currency(
         state = CurrencyState.UNSUPPORTED
         message = f"时效服务未覆盖该编号体系（{code_display}）：本引用未做现行性校验"
 
-    if not records and localstatus.is_local_code(code_display):
+    if not records:
         try:
-            records = tuple(local_records(code_display, sources=sources))
-            state = CurrencyState.OK
-            message = ""
+            records = tuple(local_currency_records(code_display, sources=sources))
+            if records:
+                state = CurrencyState.OK
+                message = ""
+        except ComplianceDenied:
+            # 合规拦截是产品红线：不能降级成"无记录/不可达"，原样上抛退出 40。
+            raise
         except GuijuError as exc:
             if state is CurrencyState.OK and isinstance(exc, SourceUnreachable):
                 state = CurrencyState.UNREACHABLE
@@ -127,6 +139,8 @@ def run(store: StorePort, args: Any) -> dict[str, Any]:
     sources = getattr(ctx, "sources", None) if ctx is not None else None
     if not offline and currency is None:
         raise ValueError("application.cite.run 需要通过 AppContext 显式注入 currency")
+    if not offline:
+        currency = VerificationRequest(currency)
     target = resolve(
         store,
         ref,
@@ -135,30 +149,95 @@ def run(store: StorePort, args: Any) -> dict[str, Any]:
         sources=sources,
     )
     ann = target["ann"]
-    # 多名称公告（P1-3）：按名称引用时用用户查询的那一本，不能固定写标题里的第一本。
+    names = names_of(ann["title"], ann["doc_name"])
     citation_name = ann["doc_name"] or ""
     book_name = ""
-    if target.get("via") in ("name", "name_current_version"):
-        chosen, _matched = match_name(names_of(ann["title"], ann["doc_name"]), ref)
-        if chosen:
-            citation_name = book_name = chosen
+    via_name = target.get("via") in NAME_VIAS
+    if via_name:
+        chosen, _matched = match_name(names, ref)
+        book_name = chosen or ""
     code_key = target.get("code_key")
     code_display = target.get("code_display")
-    # 按编号查询时 resolve 已给出 code_key；若公告标题多本，仍要按该编号
-    # 的 mention 证据选书名，不能固定用第一本 doc_name（P1-3 跨面）。
-    if code_key:
-        from ..domain.codes import normalize_key as _normalize_key
 
-        want_key = _normalize_key(code_key)
-        for row in store.mentions_for(int(ann["id"])):
-            if row["code_key"] != want_key:
-                continue
-            for candidate_name in names_of(ann["title"], ann["doc_name"]):
-                if contains_name(row["evidence"], candidate_name):
-                    citation_name = book_name = candidate_name
-                    break
-            if book_name:
-                break
+    def ambiguous_book() -> AmbiguousCode:
+        return AmbiguousCode(
+            "公告含多本规范，无法用名称和编号证据锁定一本",
+            candidates=[{"name": name} for name in names],
+        )
+
+    if len(names) > 1 and via_name and not book_name:
+        raise ambiguous_book()
+    if len(names) > 1 and code_key:
+        from ..domain.codes import normalize_key
+
+        want_key = normalize_key(code_key)
+        mentions = store.mentions_for(int(ann["id"]))
+        chosen = book_from_evidence(
+            names,
+            (
+                row["evidence"]
+                for row in mentions
+                if row["code_key"] == want_key and row["role"] in BOOK_ROLES
+            ),
+        )
+        if chosen and (not book_name or book_name == chosen):
+            book_name = chosen
+        elif mentions:
+            raise ambiguous_book()
+        elif not offline:
+            # 编号路径的冷目录也必须先解析正文，不能把 doc_name 当成书名证据。
+            if sources is None:
+                raise ValueError("application.cite.run 需要通过 AppContext 显式注入 sources")
+            route = route_announcement(ann["url"], sources)
+            if route.source is not None:
+                from ..domain.codes import classify
+
+                _, detail_text = route.source.detail(ann["url"])
+                parsed_codes = classify(detail_text, ann["doc_name"] or "")
+                chosen = book_from_evidence(
+                    names,
+                    (
+                        m.evidence
+                        for m in parsed_codes.mentions
+                        if normalize_key(m.code_key) == want_key and m.role in BOOK_ROLES
+                    ),
+                )
+                if not chosen:
+                    raise ambiguous_book()
+                scoped = codes_with_book(parsed_codes, names, chosen)
+                if not scoped.primary_key or scoped.primary_key != want_key:
+                    # 同一本书在正文里有两个决定性编号：用户给的编号只是其中之一，
+                    # 不能据此断言唯一书名；否则落库还会把其它书的证据一起丢掉。
+                    raise AmbiguousCode(
+                        f"公告正文里「{chosen}」有多个决定性编号，无法确定引用哪一个",
+                        hint="人工确认这本书的编号后再试",
+                        candidates=scoped.candidates or parsed_codes.candidates,
+                    )
+                book_name = chosen
+                # 冷目录按乙的编号选书时，edition.title 必须写乙，不能沿用标题里的甲。
+                store.persist_codes(int(ann["id"]), scoped, chosen)
+                store.commit()
+                mentions = store.mentions_for(int(ann["id"]))
+        if not book_name:
+            # 没有正文/本地证据时，doc_name 只是标题里的第一本，不能当成书名证据。
+            raise ambiguous_book()
+        # 同书多个决定性编号冲突：即使 code_key 命中其中一个，也不能据此断言唯一一本。
+        decisive_keys = {
+            row["code_key"]
+            for row in mentions
+            if row["role"] in BOOK_ROLES
+            and evidence_names(names, row["evidence"]) == (book_name,)
+        }
+        if len(decisive_keys) != 1:
+            raise AmbiguousCode(
+                f"公告标题含多本规范，正文没有与「{book_name}」对应的唯一编号证据",
+                hint="按编号引用，或人工确认这本书的编号后再试",
+                candidates=[
+                    {"code": m["code_display"], "role": m["role"], "confidence": m["confidence"]}
+                    for m in mentions
+                ],
+            )
+    citation_name = book_name or citation_name
     # 兜底编号来源的置信度（None=正文解析所得，自带核实）；
     # 必须在 if 外声明，解析路径下 build_citation 后的 strict 检查也要读它。
     code_conf: str | None = None
@@ -172,58 +251,34 @@ def run(store: StorePort, args: Any) -> dict[str, Any]:
 
             if sources is None:
                 raise ValueError("application.cite.run 需要通过 AppContext 显式注入 sources")
-            sid = source_of(ann["url"])["id"]
-            source = sources.get(sid) or sources["mohurd"]
-            detail = getattr(source, "detail", None)
-            if detail is not None:
-                _, text = detail(ann["url"])
+            route = route_announcement(ann["url"], sources)
+            if route.source is not None:
+                _, text = route.source.detail(ann["url"])
                 codes = classify(text, citation_name or ann["doc_name"] or "")
-                if book_name and len(names_of(ann["title"], ann["doc_name"])) > 1:
-                    # 多名称公告按名称引用：只落这本书证据里的编号，
-                    # 否则会把另一本的编号写进库（P1-A 的落库侧）。
-                    from ..domain.codes import Codes, Confidence, Role
-
-                    relevant = tuple(
-                        m for m in codes.mentions
-                        if contains_name(m.evidence, book_name)
-                    )
-                    decisive = tuple(
-                        m for m in relevant
-                        if m.role in (Role.PRIMARY, Role.TARGET_OF_REVISION)
-                    )
-                    keys = {m.code_key for m in decisive}
-                    if len(keys) != 1:
+                if book_name and len(names) > 1:
+                    scoped = codes_with_book(codes, names, book_name)
+                    if not scoped.primary_key:
                         raise AmbiguousCode(
-                            f"公告标题含多本规范，正文没有与「{book_name}」"
-                            "对应的唯一编号证据",
+                            f"公告正文没有与「{book_name}」对应的唯一编号证据",
                             hint="按编号引用，或人工确认这本书的编号后再试",
-                            candidates=[
-                                {"code": m.code_display, "role": m.role.value,
-                                 "evidence": m.evidence[:160]}
-                                for m in (relevant or codes.mentions)
-                            ],
+                            candidates=(scoped.candidates or codes.candidates),
                         )
-                    chosen = decisive[0]
-                    codes = Codes(
-                        mentions=relevant,
-                        primary_key=chosen.code_key,
-                        primary_display=chosen.code_display,
-                        confidence=Confidence.PARSED,
-                    )
+                    codes = scoped
+                # 保留公告级完整证据；book_name 只控制本次输出。
                 store.persist_codes(int(ann["id"]), codes, citation_name or ann["doc_name"] or "")
                 store.commit()
                 mentions = store.mentions_for(int(ann["id"]))
         # 多名称公告按名称引用时，只认证据里出现这本书的编号；否则正文里
         # 第一个编号会被静默写成另一本书的引用（P1-3 / P1-A）。
-        if book_name and len(names_of(ann["title"], ann["doc_name"])) > 1:
-            relevant = [m for m in mentions if contains_name(m["evidence"], book_name)]
-            if not relevant:
+        if book_name and len(names) > 1:
+            relevant = [m for m in mentions if evidence_names(names, m["evidence"]) == (book_name,)]
+            decisive_keys = {m["code_key"] for m in relevant if m["role"] in BOOK_ROLES}
+            if len(decisive_keys) != 1:
                 raise AmbiguousCode(
-                    f"公告标题含多本规范，正文没有与「{book_name}」对应的编号证据",
+                    f"公告标题含多本规范，正文没有与「{book_name}」对应的唯一编号证据",
                     hint="按编号引用，或人工确认这本书的编号后再试",
                     candidates=[
-                        {"code": m["code_display"], "role": m["role"],
-                         "confidence": m["confidence"]}
+                        {"code": m["code_display"], "role": m["role"], "confidence": m["confidence"]}
                         for m in mentions
                     ],
                 )
@@ -239,14 +294,11 @@ def run(store: StorePort, args: Any) -> dict[str, Any]:
                 else "局部修订目标未经正文核实，无法确定引用",
                 hint="从 candidates 里人工选定版本，禁止按年份/排序自行猜测",
                 candidates=[
-                    {"code": m["code_display"], "role": m["role"],
-                     "confidence": m["confidence"]}
+                    {"code": m["code_display"], "role": m["role"], "confidence": m["confidence"]}
                     for m in target_rows
                 ],
             )
-        primary_candidates = [
-            m for m in mentions if m["role"] in ("primary", "target_of_revision")
-        ]
+        primary_candidates = [m for m in mentions if m["role"] in ("primary", "target_of_revision")]
         parsed = [m for m in primary_candidates if m["confidence"] == "parsed"]
         if len(parsed) == 1:
             primary = parsed[0]
@@ -257,6 +309,7 @@ def run(store: StorePort, args: Any) -> dict[str, Any]:
 
             def _year_of(key: str) -> str:
                 import re
+
                 match = re.search(r"-(\d{4})$", key or "")
                 return match[1] if match else ""
 
@@ -273,8 +326,7 @@ def run(store: StorePort, args: Any) -> dict[str, Any]:
                 raise AmbiguousCode(
                     "公告有多个已核实编号，无法确定引用哪一本",
                     candidates=[
-                        {"code": m["code_display"], "role": m["role"],
-                         "confidence": m["confidence"]}
+                        {"code": m["code_display"], "role": m["role"], "confidence": m["confidence"]}
                         for m in primary_candidates
                     ],
                 )
@@ -286,8 +338,7 @@ def run(store: StorePort, args: Any) -> dict[str, Any]:
             raise AmbiguousCode(
                 "公告有多个编号候选，无法确定引用哪一本",
                 candidates=[
-                    {"code": m["code_display"], "role": m["role"],
-                     "confidence": m["confidence"]}
+                    {"code": m["code_display"], "role": m["role"], "confidence": m["confidence"]}
                     for m in primary_candidates
                 ],
             )
@@ -295,11 +346,11 @@ def run(store: StorePort, args: Any) -> dict[str, Any]:
             primary = None
         # 多名称公告按 ID/编号引用时，引用书名取"编号证据所在的那本书"，
         # 不能固定写 doc_name（第一本）；否则会出现《甲》+乙编号的错配。
-        if primary is not None and not book_name:
-            for candidate_name in names_of(ann["title"], ann["doc_name"]):
-                if contains_name(primary["evidence"], candidate_name):
-                    citation_name = book_name = candidate_name
-                    break
+        if len(names) > 1 and not book_name:
+            book_name = book_from_evidence(names, (primary["evidence"],)) if primary is not None else ""
+            if not book_name:
+                raise ambiguous_book()
+            citation_name = book_name
         if primary is None and ref_is_code(ref):
             # M14：公告正文没解析出编号，但 ref 本身就是编号——用 ref 出引用串，
             # 标 confidence=unknown + warning（--strict 会因 warning 硬失败），
@@ -327,9 +378,7 @@ def run(store: StorePort, args: Any) -> dict[str, Any]:
         confidence = {"arg": "unknown"}.get(code_conf, code_conf)
     else:
         confidence = target.get("confidence") or "unknown"
-    text, warnings = build_citation(
-        citation_name, code_display, clause, confidence=confidence
-    )
+    text, warnings = build_citation(citation_name, code_display, clause, confidence=confidence)
     # M6：落库兜底且标注非 parsed，或编号取自命令行 ref——都属于"未经正文核实"，
     # 必须进 warnings（--strict 靠 warnings 硬失败，见下）。"ambiguous" 由
     # build_citation 自己加警告，这里不重复。
@@ -343,17 +392,17 @@ def run(store: StorePort, args: Any) -> dict[str, Any]:
     #   非 strict：照常输出引用串 + warning（status=unknown）；
     #   strict：不可达 → 20、未覆盖/无记录 → 34、其他 warning 维持 32。
     check = check_currency(
-        code_display, offline=offline, store=store, currency=currency,
+        code_display,
+        offline=offline,
+        store=store,
+        currency=currency,
         sources=sources,
     )
     status = check.status
     current_hint = check.current
     records = list(check.records)
     if status in ("superseded", "withdrawn"):
-        warnings.append(
-            f"该版本状态为 {status}"
-            + (f"，现行版为 {current_hint}" if current_hint else "")
-        )
+        warnings.append(f"该版本状态为 {status}" + (f"，现行版为 {current_hint}" if current_hint else ""))
     check_warning = check.warning_text()
     if check_warning:
         warnings.append(check_warning)
@@ -380,6 +429,28 @@ def run(store: StorePort, args: Any) -> dict[str, Any]:
                 warnings=warnings,
             )
 
+    notices = []
+    if clause and code_key and code_display and confidence == "parsed":
+        for row in store.find_by_code(code_key):
+            # find_by_code 在没有精确命中时会退到模糊匹配。
+            if row["code_key"] != code_key or not row["evidence"]:
+                continue
+            if not names_clause_change(row["evidence"], citation_name, code_display, clause):
+                continue
+            url = row["url"]
+            host = urlsplit(url)
+            if host.scheme not in ("https", "http") or source_of(host.hostname or "")["id"] == "unknown":
+                continue
+            notices.append(
+                {
+                    "code": code_display,
+                    "clause": clause,
+                    "evidence": row["evidence"],
+                    "published_on": row["published_on"],
+                    "url": url,
+                }
+            )
+
     return {
         "ok": True,
         "cite": text,
@@ -391,6 +462,7 @@ def run(store: StorePort, args: Any) -> dict[str, Any]:
         "status": status,
         "currency": [r.as_payload() for r in records],
         "currency_check": check.as_payload(),
+        "verification_scope": scope_payload(check, clause, notices),
         "warnings": warnings,
         "published_on": ann["published_on"],
         "url": ann["url"],

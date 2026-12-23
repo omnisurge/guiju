@@ -151,6 +151,8 @@ class CachedCurrency:
         self.empty_authoritative = False
         self.insecure_transport = False
 
+        self.evidence = None
+
     def lookup(self, code: str) -> list[Record]:
         # 每次都重置：上一题的"缓存命中/降级"绝不能污染本题。
         self.from_cache = False
@@ -160,12 +162,22 @@ class CachedCurrency:
         self.complete = None
         self.empty_authoritative = False
         self.insecure_transport = False
-        records = self.inner.lookup(code)
-        self.from_cache = bool(getattr(self.inner, "from_cache", False))
-        self.stale = bool(getattr(self.inner, "stale", False))
-        self.upstream_error = getattr(self.inner, "upstream_error", None)
-        self.cache_age_days = getattr(self.inner, "cache_age_days", None)
-        self.complete = getattr(self.inner, "complete", None)
-        self.empty_authoritative = bool(getattr(self.inner, "empty_authoritative", False))
-        self.insecure_transport = bool(getattr(self.inner, "insecure_transport", False))
+        self.evidence = None
+        source = self.inner
+        if callable(getattr(type(self.inner), "query", None)):
+            from ..domain.currency_evidence import CurrencyEvidence
+
+            outcome = self.inner.query(code)
+            records = list(outcome.results)
+            self.evidence = CurrencyEvidence.from_source(outcome, code, tuple(records))
+            source = outcome
+        else:
+            records = self.inner.lookup(code)
+        self.from_cache = bool(getattr(source, "from_cache", False))
+        self.stale = bool(getattr(source, "stale", False))
+        self.upstream_error = getattr(source, "upstream_error", None)
+        self.cache_age_days = self.evidence.cache_age_days if self.evidence else getattr(source, "cache_age_days", None)
+        self.complete = getattr(source, "complete", None)
+        self.empty_authoritative = bool(getattr(source, "empty_authoritative", False))
+        self.insecure_transport = bool(getattr(source, "insecure_transport", False))
         return records

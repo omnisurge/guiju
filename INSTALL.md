@@ -1,4 +1,4 @@
-# guiju v1.6.1 安装与自部署
+# guiju v1.6.2 安装与自部署
 
 适用：**Linux / macOS（POSIX-only）**；Python 3.10+；运行时零第三方依赖。
 本版本不声明 Windows 支持（Windows 文件锁与路径语义未实现，按 ADR 0004 决策 6 本次 POSIX-only）。
@@ -12,21 +12,21 @@
 
 ## 2. 本机安装（推荐 wheel）
 
-从发布页下载 wheel：
+正式发布后从下列地址下载 wheel。候选验收请使用本地构建包，不从尚未发布的标签下载：
 
-    https://github.com/omnisurge/guiju/releases/tag/v1.6.1
+    https://github.com/omnisurge/guiju/releases/tag/v1.6.2
 
 安装到独立虚拟环境：
 
     python3 -m venv /opt/guiju-venv
-    curl -L -o /tmp/guiju-1.6.1-py3-none-any.whl \
-      https://github.com/omnisurge/guiju/releases/download/v1.6.1/guiju-1.6.1-py3-none-any.whl
-    /opt/guiju-venv/bin/python -m pip install /tmp/guiju-1.6.1-py3-none-any.whl
+    curl -L -o /tmp/guiju-1.6.2-py3-none-any.whl \
+      https://github.com/omnisurge/guiju/releases/download/v1.6.2/guiju-1.6.2-py3-none-any.whl
+    /opt/guiju-venv/bin/python -m pip install /tmp/guiju-1.6.2-py3-none-any.whl
     /opt/guiju-venv/bin/guiju --version
 
 如果使用 uv：
 
-    uv tool install /tmp/guiju-1.6.1-py3-none-any.whl
+    uv tool install /tmp/guiju-1.6.2-py3-none-any.whl
     guiju --version
 
 ## 3. 源码安装

@@ -18,7 +18,7 @@ scripts/ci.sh              # ruff + 单测 + 离线冒烟 + 入口自检
 ## 分支与合并
 
 - `main` 永远可发布；改动走分支 + PR。
-- PR 合并前必须：`ruff` 干净、单测全绿、`e2e --offline` 通过；发版冻结或核心改动前按 [red-team-review](.agents/skills/red-team-review/SKILL.md) 完成红队代码审查。
+- PR 合并前必须：`ruff` 干净、单测全绿、`e2e --offline` 通过；发版冻结或核心改动前按全局技能 `red-team-review` 完成红队代码审查。
 - 提交信息：`<type>: <中文摘要>`，type 用 `feat|fix|docs|chore|test|refactor`；
   行为变化要写清"为什么"和"实测证据"，不要只写"优化"。
 
@@ -34,7 +34,7 @@ scripts/ci.sh              # ruff + 单测 + 离线冒烟 + 入口自检
 ## 版本与发布
 
 1. `guiju/_version.py` 是唯一版本源（`CHANGELOG.md` 同版本落一条）
-2. 验收：`python3 scripts/e2e.py` 全绿，把结果补进 `docs/ACCEPTANCE.md`
+2. 验收数字只在 `docs/ACCEPTANCE.md` 当前版本段维护。单测写 `- 单测：N/N 通过`。联网前写 `- 完整联网 e2e：待验收`；本机执行 `python3 scripts/e2e.py --require-currency`，按实际结果改为 `- 完整联网 e2e：N/N 通过，跳过 0` 才能通过正式产物检查。
 3. `git tag -a vX.Y.Z -m "..."` + `gh release create`
 4. 破坏性变化（退出码、JSON 字段）用 `!` 标注，并在 CHANGELOG 顶部写迁移说明
 

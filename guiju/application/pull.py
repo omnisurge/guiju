@@ -15,6 +15,7 @@ from typing import Any, NamedTuple
 
 from ..domain import announcement, availability, naming
 from ..domain import attachment as att_domain
+from ..domain.book_selection import NAME_VIAS, book_for_code, codes_with_book
 from ..domain.codes import Codes, Confidence, Role, classify
 from ..errors import (
     EXIT_COMPLIANCE,
@@ -27,11 +28,13 @@ from ..errors import (
     BadAttachment,
     BadUsage,
     GuijuError,
+    NeedsHuman,
     NoAttachment,
 )
 from ..files import find_cached, sha256_bytes, sha256_file
 from ..ports.store import StorePort
-from .resolve import resolve, source_of
+from .resolve import resolve
+from .source_routing import ATTACHMENTS, DETAIL, source_of, supports
 
 #: 这些退出码表示"需要人或环境干预"，批量时视为未达成
 _SEVERE = (1, 20, 40, 50)
@@ -148,22 +151,22 @@ def _codes_for_book(
     book: str,
     window: availability.Window | None = None,
     published_on: str | None = None,
+    *,
+    names: tuple[str, ...] = (),
 ) -> Codes:
-    """多名称公告：只保留正文证据里出现这本书的编号。
+    """多名称公告：核实选中书的编号，不丢弃其余书的证据。
 
     不能把整篇正文解析出的第一个编号当成用户点的那本书 —— 实测标题两本、
     正文只写甲编号时，按乙 pull 会把甲的编号写进乙的文件名和 cite。
     找不到唯一决定性证据就交 32，让调用方按编号/人工确认。
     """
-    relevant = tuple(
-        m for m in codes.mentions if announcement.contains_name(m.evidence, book)
-    )
+    scoped = codes_with_book(codes, names or (book,), book)
 
     def _candidates() -> list[dict]:
         return [
             {"code": m.code_display or m.code_key, "role": m.role.value,
              "evidence": m.evidence[:160]}
-            for m in (relevant or codes.mentions)
+            for m in (scoped.mentions or codes.mentions)
         ]
 
     def _ambiguous(message: str) -> AmbiguousCode:
@@ -178,22 +181,9 @@ def _codes_for_book(
             **extra,
         )
 
-    if not relevant:
-        raise _ambiguous(f"公告标题含多本规范，正文没有与「{book}」对应的编号证据")
-    decisive = tuple(
-        m for m in relevant
-        if m.role in (Role.PRIMARY, Role.TARGET_OF_REVISION)
-    )
-    keys = {m.code_key for m in decisive}
-    if len(keys) != 1:
-        raise _ambiguous(f"正文中「{book}」对应多个编号或没有决定性编号证据")
-    chosen = decisive[0]
-    return Codes(
-        mentions=relevant,
-        primary_key=chosen.code_key,
-        primary_display=chosen.code_display,
-        confidence=Confidence.PARSED,
-    )
+    if not scoped.primary_key:
+        raise _ambiguous(f"正文没有与「{book}」对应的唯一决定性编号证据")
+    return scoped
 
 
 def _pull_api(
@@ -499,14 +489,13 @@ def _pull_one(
         )
 
     # 多名称公告（P1-3）：doc_name 只是标题里第一个名称，不能代表整条公告。
-    # 按名称 pull 时用用户要的那一本；按编号/ID/URL pull 时没有这个信息，
-    # 标题多本就只能 33 交人（见 pick），连幂等快路径都不能用 ——
-    # 否则会把"先落库那本"的旧文件当成"已有"返回 10。
+    # 按名称用用户指定的书；按编号则等详情提供唯一书名证据。
+    # 多书公告在验证编号归属前不能命中缓存。
     names = announcement.names_of(ann["title"], ann["doc_name"])
     display_name = ann["doc_name"] or ""
     ref_name = ""
     book_known = len(names) <= 1
-    if target.get("via") in ("name", "name_current_version"):
+    if target.get("via") in NAME_VIAS:
         chosen, _matched = announcement.match_name(names, ref)
         if chosen:
             display_name = chosen
@@ -526,7 +515,7 @@ def _pull_one(
     status = target.get("status") or ""
 
     # 幂等快路径：下载目录已有同名文件且指纹一致时，连详情页都不必抓（批量复跑的关键）
-    if not args.force and book_known and (len(names) <= 1 or code_key):
+    if not args.force and len(names) <= 1:
         cached = find_cached(out_dir, code_key, display_name, readable=args.readable, ann_id=ann_id)
         if cached:
             path, digest = cached
@@ -543,6 +532,13 @@ def _pull_one(
                 "exit": EXIT_EXISTS,
             }
 
+    if isinstance(current_id, str) and current_id and (
+        actual_id == "unknown" or not supports(source, DETAIL) or not supports(source, ATTACHMENTS)
+        or not callable(getattr(source, "download_to", None))
+    ):
+        raise _attach_availability(NeedsHuman(
+            "公告归属源无法提供详情、附件或正文下载", page_url=ann["url"],
+        ), ann["published_on"])
     try:
         html, text = source.detail(ann["url"])
     except GuijuError as exc:
@@ -561,10 +557,14 @@ def _pull_one(
             store.commit()
     # 名称证据用"用户要的那一本"：doc_name（第一本）会把弱证据指向另一本书的编号
     codes = classify(text, display_name)
+    if len(names) > 1 and not ref_name and code_key:
+        ref_name = book_for_code(codes, names, code_key)
+        if ref_name:
+            display_name = ref_name
     if len(names) > 1 and ref_name:
-        # 多名称公告必须把"用户选的那本"贯穿到编号，不能只换文件名。
+        # 多名称公告必须把“用户选的那本”贯穿到编号，不能只换文件名。
         codes = _codes_for_book(
-            codes, ref_name, window=window, published_on=ann["published_on"]
+            codes, ref_name, window=window, published_on=ann["published_on"], names=names
         )
         selected_key = normalize_key(codes.primary_key) if codes.primary_key else None
         if code_key and selected_key and code_key != selected_key:
@@ -581,6 +581,7 @@ def _pull_one(
         code_key = code_key or selected_key
         code_display = code_display or codes.primary_display
         confidence = codes.confidence.value
+        book_known = True
 
     code_key = code_key or (normalize_key(codes.primary_key) if codes.primary_key else None)
     code_display = code_display or codes.primary_display
@@ -652,6 +653,7 @@ def _pull_one(
     assert choice is not None
     # 33/30 在 pick 阶段已抛出：只有附件确实选定后才写 mentions，
     # 否则一次歧义失败会先删掉旧 mentions，污染已有数据。
+    # 选书只影响本次下载，不得丢掉同一公告中其他规范的决定性证据。
     persist_codes(store, ann_id, codes, display_name, status=status or None)
     store.commit()
     events.progress(f"  附件 {len(atts)} 个，选定：{choice.label[:50] or choice.url[-40:]}")

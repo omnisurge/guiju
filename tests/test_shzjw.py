@@ -196,8 +196,9 @@ class LocalStatusTest(unittest.TestCase):
             {"code": "DG/TJ08-2007-2026", "name": "地质灾害危险性评估技术标准",
              "status": "current", "implement_on": "2027-02-01"},
         ]
-        with mock.patch.object(localstatus.shzjw, "find", return_value=hits):
+        with mock.patch.object(shzjw.SOURCE, "find", return_value=hits) as find:
             recs = localstatus.records("DG/TJ08-2007")
+        find.assert_called_once_with("DG/TJ08-2007", prefer_exact=False)
         self.assertEqual(len(recs), 1)
         self.assertEqual(recs[0].status, "current")
         self.assertEqual(recs[0].source, "shzjw")

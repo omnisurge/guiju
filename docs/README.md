@@ -1,6 +1,6 @@
 # guiju 文档索引与状态
 
-> 更新时间：2026-12-06
+> 更新时间：2026-12-23
 >
 > 当前发布：**1.6.1（2026-12-15）**；发版事实见 [docs/audit/release-1.6.1-20261215.md](audit/release-1.6.1-20261215.md)。1.5.0 / 1.4.0 / 1.3.0 / 1.2.0 / 1.2.0a4 记录保留作历史。
 
@@ -19,6 +19,7 @@
 | [docs/ARCHITECTURE.md](ARCHITECTURE.md) | 当前（v1.6.1 已对齐） | 产品架构；第四节按实际结构描述 |
 | [docs/sources.md](sources.md) | 当前基线（2026-10-31 实测） | 数据源现状；目录数量以 `guiju status` 为准，图集只读目录见 README/HANDOFF |
 | [docs/ACCEPTANCE.md](ACCEPTANCE.md) | 当前发布记录 + 历史验收 | 验收记录；顶部为最新发布，以下按版本保留 |
+| [v1.6.2 候选](audit/release-1.6.2-20261223.md) | 候选验收 | [变更与产物](releases/v1.6.2.md) |
 | [docs/audit/release-1.6.1-20261215.md](audit/release-1.6.1-20261215.md) | 当前发版记录 | 1.6.1（v1.6.1）发版事实与产物 |
 | [docs/audit/release-1.6.0-20261206.md](audit/release-1.6.0-20261206.md) | 历史发版记录 | 1.6.0（v1.6.0）发版事实与产物 |
 | [docs/audit/deploy-hk-script-20261206.md](audit/deploy-hk-script-20261206.md) | 当前部署记录 | hk 部署脚本化与端到端验证（11 项验证 + 自动回退） |

@@ -6,6 +6,7 @@ import argparse
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from guiju.application import cite as cite_app
@@ -46,11 +47,55 @@ def _record(code, status="current", name=NAME):
     return Record(code=code, status=status, name=name, source="fake")
 
 
+class _DetailSource:
+    """公告详情源替身：能力探测看类上声明，而不是 Mock 自动生成的属性。"""
+
+    id = "mohurd"
+    display_name = "住房和城乡建设部"
+
+    def __init__(self, *, error=None, html="<html></html>", text=""):
+        self.error = error
+        self.html = html
+        self.text = text
+        self.detail_calls: list[str] = []
+
+    def detail(self, url):
+        self.detail_calls.append(url)
+        if self.error is not None:
+            raise self.error
+        return self.html, self.text
+
+    def attachments(self, html):
+        return []
+
+
 def _sources(error):
-    source = mock.Mock()
-    source.detail.side_effect = error
-    source.attachments.return_value = []
-    return {"mohurd": source}
+    return {"mohurd": _DetailSource(error=error)}
+
+
+SH_ANNOUNCEMENT = "https://bzjg.zjw.sh.gov.cn/detail/1"
+
+
+class _FindSource:
+    """时效查询源替身：只声明 find()，没有公告详情能力（上海地标的形状）。"""
+
+    def __init__(self, sid, hits=()):
+        self.id = sid
+        self._hits = list(hits)
+        self.calls: list[tuple[str, bool]] = []
+
+    def find(self, ref, *, prefer_exact=True):
+        self.calls.append((ref, prefer_exact))
+        return [dict(hit) for hit in self._hits]
+
+
+class _CatalogOnlySource:
+    """只有目录检索：没有 find()，不能被地方标准兜底当成时效源。"""
+
+    id = "mohurd"
+
+    def catalog_page(self, page_no, page_size):
+        return [], 0
 
 
 class _TwoVersionCase(unittest.TestCase):
@@ -135,6 +180,15 @@ class VerifyByPrimaryCodeTest(_TwoVersionCase):
 
                 with self.assertRaises(err_cls):
                     resolve(self.store, "GB 50016-2014", self.cur, fetch_detail=fake_detail)
+
+    def test_single_title_cannot_select_one_of_two_competing_primary_codes(self):
+        def detail(url):
+            if "a2.html" in url:
+                return "现批准《建筑设计防火规范》，编号为GB 50016-2014。现批准《另一规范》，编号为GB 55037-2022。"
+            return "现批准《另一规范》，编号为GB 55037-2022。"
+
+        with self.assertRaises(AmbiguousTarget):
+            resolve(self.store, "GB 50016-2014", self.cur, fetch_detail=detail)
 
     def test_generic_error_still_ambiguous(self):
         def fake_detail(url):
@@ -250,15 +304,18 @@ class PickCurrentVersionConfidenceTest(unittest.TestCase):
         self._mention(first, "GB/T50362-2021", "target_of_revision", "ambiguous")
         self.store.commit()
 
-        source = mock.Mock()
-        source.attachments.return_value = []
+        class Source:
+            id = "mohurd"
 
-        def detail(url):
-            if "a1" in url:
-                return "<html></html>", f"《{NAME}》GB/T 50362-2021与GB/T 50362-2022均已列入目录。"
-            return "<html></html>", f"现批准《{NAME}》为国家标准，编号为GB/T 50362-2022，自2023年1月1日起实施。"
+            def detail(self, url):
+                if "a1" in url:
+                    return "<html></html>", f"《{NAME}》GB/T 50362-2021与GB/T 50362-2022均已列入目录。"
+                return "<html></html>", f"现批准《{NAME}》为国家标准，编号为GB/T 50362-2022，自2023年1月1日起实施。"
 
-        source.detail.side_effect = detail
+            def attachments(self, html):
+                return []
+
+        source = Source()
         statuses = {"GB/T50362-2021": "current", "GB/T50362-2022": "current"}
         cur = _ContractCurrency([
             _record(code, status=statuses[code]) for code in statuses
@@ -428,33 +485,28 @@ class ApplicationExplicitInjectionContractTest(unittest.TestCase):
 
 
 class LocalRecordsRegistryDrivenTest(unittest.TestCase):
-    """M4：local_records 按 api_mode+find 挑源，不写死源名。"""
+    """D4：local_records 按注册表声明的时效查询能力挑源，不写死源名。"""
 
-    def test_queries_api_mode_sources_only(self):
-        shzjw = mock.Mock()
-        shzjw.api_mode = True
-        shzjw.id = "shzjw"
-        shzjw.find.return_value = [
-            {"code": "DG/TJ08-2007-2026", "status": "current", "name": "x", "implement_on": "2026-01-01"}
-        ]
-        other = mock.Mock()
-        other.api_mode = False
-        other.id = "mohurd"
-        recs = local_records("DG/TJ 08-2007-2026", sources={"mohurd": other, "shzjw": shzjw})
-        shzjw.find.assert_called_once()
+    def test_queries_currency_capable_sources_only(self):
+        shzjw = _FindSource(
+            "shzjw",
+            [{"code": "DG/TJ08-2007-2026", "status": "current", "name": "x", "implement_on": "2026-01-01"}],
+        )
+        recs = local_records(
+            "DG/TJ 08-2007-2026", sources={"mohurd": _CatalogOnlySource(), "shzjw": shzjw}
+        )
         self.assertEqual(len(recs), 1)
         self.assertEqual(recs[0].code, "DG/TJ08-2007-2026")
         self.assertEqual(recs[0].status, "current")
         self.assertEqual(recs[0].source, "shzjw")
+        self.assertEqual(shzjw.calls, [("DG/TJ 08-2007-2026", True)])
 
-    def test_new_api_mode_source_auto_included(self):
-        """将来新增第二个 api_mode 源，不改 local_records 即被询问。"""
-        s2 = mock.Mock()
-        s2.api_mode = True
-        s2.id = "newsrc"
-        s2.find.return_value = [{"code": "XX-1", "status": "current"}]
-        recs = local_records("XX-1", sources={"newsrc": s2})
-        self.assertEqual(len(recs), 1)
+    def test_new_currency_capable_source_auto_included(self):
+        """将来新增第二个时效查询源，不改 local_records 即被询问。"""
+        first = _FindSource("first", [{"code": "DG/TJ08-2007-2026", "status": "current"}])
+        second = _FindSource("second", [{"code": "DG/TJ08-2007-2019", "status": "withdrawn"}])
+        recs = local_records("XX-1", sources={"first": first, "second": second})
+        self.assertEqual([rec.source for rec in recs], ["first", "second"])
 
 
 class SourceUnreachableReraiseTest(unittest.TestCase):
@@ -477,11 +529,18 @@ class SourceUnreachableReraiseTest(unittest.TestCase):
 
     def test_pick_version_all_unreachable(self):
         store = self._two_version_store()
-        cur = mock.Mock()
-        cur.lookup.return_value = []
-        src = mock.Mock()
-        src.detail.side_effect = SourceUnreachable("down")
-        src.attachments.return_value = []
+        cur = _ContractCurrency([])
+
+        class Down:
+            id = "mohurd"
+
+            def detail(self, url):
+                raise SourceUnreachable("down")
+
+            def attachments(self, html):
+                return []
+
+        src = Down()
         with self.assertRaises(SourceUnreachable):
             resolve(store, "建筑设计防火规范", cur, sources={"mohurd": src})
 
@@ -490,21 +549,217 @@ class SourceUnreachableReraiseTest(unittest.TestCase):
         store.upsert_edition("GB50016-2014", "GB 50016-2014", None, "parsed")
         store.add_mention(1, "GB50016-2014", "primary", "e1")
         store.add_mention(2, "GB50016-2014", "target_of_revision", "e2")
-        cur = mock.Mock()
-        cur.lookup.return_value = [Record(code="GB 50016-2014", status="current", name="x")]
-        src = mock.Mock()
-        results = [SourceUnreachable("down"), ("<html/>", "正文")]
+        cur = _ContractCurrency([Record(code="GB 50016-2014", status="current", name="x")])
 
-        def detail(url):
-            r = results.pop(0)
-            if isinstance(r, Exception):
-                raise r
-            return r
+        class Flaky:
+            id = "mohurd"
 
-        src.detail.side_effect = detail
-        src.attachments.return_value = []
+            def __init__(self):
+                self.results = [SourceUnreachable("down"), ("<html/>", "正文")]
+
+            def detail(self, url):
+                result = self.results.pop(0)
+                if isinstance(result, Exception):
+                    raise result
+                return result
+
+            def attachments(self, html):
+                return []
+
+        src = Flaky()
         target = resolve(store, "建筑设计防火规范", cur, sources={"mohurd": src})
         self.assertIsNotNone(target)
+
+
+class AnnouncementRouteTest(unittest.TestCase):
+    """D4：公告详情只交给 URL 归属源，能力不足时显式说明，不降级给别的解析器。"""
+
+    def test_route_never_substitutes_another_source(self):
+        from guiju.application import source_routing
+
+        detail = _DetailSource()
+        api = source_routing.route_announcement(
+            SH_ANNOUNCEMENT, {"mohurd": detail, "shzjw": _FindSource("shzjw")}
+        )
+        self.assertIsNone(api.source)
+        self.assertFalse(api.can_detail)
+        self.assertEqual(api.reason, "api_only")
+        unknown = source_routing.route_announcement(
+            "https://unknown.example/x", {"mohurd": detail}
+        )
+        self.assertIsNone(unknown.source)
+        self.assertEqual(unknown.reason, "unknown")
+        missing = source_routing.route_announcement(SH_ANNOUNCEMENT, {"mohurd": detail})
+        self.assertIsNone(missing.source)
+        self.assertEqual(missing.reason, "missing")
+        no_detail = source_routing.route_announcement(
+            "https://www.mohurd.gov.cn/x.html", {"mohurd": _CatalogOnlySource()}
+        )
+        self.assertIsNone(no_detail.source)
+        self.assertEqual(
+            no_detail.reason,
+            "no_detail",
+            "缺 detail 且未声明 api_mode/时效查询，不能误报成 api_only",
+        )
+
+    def test_detail_capable_source_is_routed(self):
+        from guiju.application import source_routing
+
+        detail = _DetailSource()
+        route = source_routing.route_announcement(
+            "https://www.mohurd.gov.cn/x.html", {"mohurd": detail}
+        )
+        self.assertIs(route.source, detail)
+        self.assertTrue(route.can_detail)
+        self.assertEqual(route.reason, "detail")
+
+    def test_capabilities_come_from_declared_methods(self):
+        from guiju.application import source_routing
+
+        self.assertTrue(source_routing.supports(_FindSource("shzjw"), source_routing.CURRENCY))
+        self.assertFalse(source_routing.supports(_FindSource("shzjw"), source_routing.DETAIL))
+        self.assertTrue(source_routing.supports(_DetailSource(), source_routing.DETAIL))
+        self.assertFalse(
+            source_routing.supports(mock.Mock(), source_routing.DETAIL),
+            "Mock 会自动生成任意属性，不能当成能力声明",
+        )
+
+
+class DetailRoutingResolveTest(unittest.TestCase):
+    """D4：解析流程里上海/未知主机的公告页不得交给 mohurd 解析器。"""
+
+    def _store(self, *urls: str) -> Store:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = Store(Path(tmp.name) / "c.db")
+        self.addCleanup(store.close)
+        for index, url in enumerate(urls, start=1):
+            store.upsert_announcement(
+                url, f"202{index}-01-01",
+                f"关于发布《{NAME}》的公告", NAME, "national",
+            )
+        store.commit()
+        return store
+
+    def test_api_only_announcement_is_not_parsed_by_mohurd(self):
+        store = self._store("https://www.mohurd.gov.cn/a1.html", SH_ANNOUNCEMENT)
+        mohurd = _DetailSource(text="编号为GB 1-2020")
+        cur = _ContractCurrency([Record("GB 1-2020", "current", NAME)])
+        with self.assertRaises(AmbiguousTarget):
+            resolve(store, NAME, cur, sources={"mohurd": mohurd})
+        self.assertEqual(
+            mohurd.detail_calls,
+            ["https://www.mohurd.gov.cn/a1.html"],
+            "上海公告没有可抓的公告页，不能拿 mohurd 解析器去抓",
+        )
+
+    def test_unknown_host_announcement_is_not_parsed_by_mohurd(self):
+        store = self._store(
+            "https://www.mohurd.gov.cn/a1.html", "https://unknown.example/a2.html"
+        )
+        mohurd = _DetailSource(text="编号为GB 1-2020")
+        cur = _ContractCurrency([Record("GB 1-2020", "current", NAME)])
+        with self.assertRaises(AmbiguousTarget):
+            resolve(store, NAME, cur, sources={"mohurd": mohurd})
+        self.assertEqual(mohurd.detail_calls, ["https://www.mohurd.gov.cn/a1.html"])
+
+
+class VerifyDetailRoutingTest(unittest.TestCase):
+    """D4：源没有详情能力时不能把“没核实”说成“正文编号不是”（31）。"""
+
+    def test_unverifyable_announcement_returns_none(self):
+        store = DetailRoutingResolveTest._store(self, SH_ANNOUNCEMENT)
+        hits = [SimpleNamespace(entry={"id": 1})]
+        mohurd = _DetailSource(error=AssertionError("不得用 mohurd 解析上海公告"))
+        result = lookup_mod._verify_by_primary_code(
+            store, hits, "GB1-2020", sources={"mohurd": mohurd}
+        )
+        self.assertIsNone(result)
+        self.assertEqual(mohurd.detail_calls, [])
+
+    def test_by_code_keeps_unverifyable_candidate(self):
+        class _Store:
+            def find_by_code(self, key):
+                return []
+
+            def catalog_entries(self):
+                return [{
+                    "id": 1,
+                    "name": "公告标题",
+                    "title": f"关于发布《{NAME}》的公告",
+                    "codes": [],
+                    "url": SH_ANNOUNCEMENT,
+                    "published_on": "2024-01-01",
+                }]
+
+            def get_ann(self, ann_id):
+                return {
+                    "id": 1,
+                    "doc_name": NAME,
+                    "title": f"关于发布《{NAME}》的公告",
+                    "url": SH_ANNOUNCEMENT,
+                    "published_on": "2024-01-01",
+                }
+
+        mohurd = _DetailSource(error=AssertionError("不得用 mohurd 解析上海公告"))
+        cur = _ContractCurrency([Record("GB 1-2020", "current", NAME)])
+        target = lookup_mod._by_code(
+            _Store(), "GB 1-2020", cur, allow_network=True, sources={"mohurd": mohurd}
+        )
+        self.assertEqual(target["via"], "code_via_currency")
+        self.assertEqual(mohurd.detail_calls, [])
+
+
+class LocalCurrencyRecordsTest(unittest.TestCase):
+    """D4：地方标准兜底集中在应用层，按注册表能力选源。"""
+
+    def test_queries_only_currency_capable_sources(self):
+        api = _FindSource(
+            "shzjw",
+            [{"code": "DG/TJ08-2007-2026", "status": "current", "name": "地质灾害"}],
+        )
+        recs = lookup_mod.local_currency_records(
+            "DG/TJ08-2007", {"mohurd": _CatalogOnlySource(), "shzjw": api}
+        )
+        self.assertEqual([rec.code for rec in recs], ["DG/TJ08-2007-2026"])
+        self.assertEqual(recs[0].source, "shzjw")
+        self.assertEqual(api.calls, [("DG/TJ08-2007", False)])
+
+    def test_new_currency_capable_source_is_auto_included(self):
+        first = _FindSource("first", [{"code": "DG/TJ08-2007-2026", "status": "current"}])
+        second = _FindSource("second", [{"code": "DG/TJ08-2007-2019", "status": "withdrawn"}])
+        recs = lookup_mod.local_currency_records(
+            "DG/TJ08-2007-2026", {"first": first, "second": second}
+        )
+        self.assertEqual([rec.source for rec in recs], ["first", "second"])
+        self.assertEqual(first.calls, [("DG/TJ08-2007-2026", True)])
+
+    def test_non_local_ref_does_not_require_sources(self):
+        self.assertEqual(lookup_mod.local_currency_records("GB 1-2020", None), [])
+
+    def test_local_ref_without_sources_raises(self):
+        with self.assertRaises(ValueError):
+            lookup_mod.local_currency_records("DG/TJ08-2007")
+
+    def test_compliance_denied_propagates(self):
+        class Blocked:
+            id = "shzjw"
+
+            def find(self, ref, *, prefer_exact=True):
+                raise ComplianceDenied("captcha")
+
+        with self.assertRaises(ComplianceDenied):
+            lookup_mod.local_currency_records("DG/TJ08-2007", {"shzjw": Blocked()})
+
+    def test_source_unreachable_propagates_for_caller_to_degrade(self):
+        class Down:
+            id = "shzjw"
+
+            def find(self, ref, *, prefer_exact=True):
+                raise SourceUnreachable("down")
+
+        with self.assertRaises(SourceUnreachable):
+            lookup_mod.local_currency_records("DG/TJ08-2007", {"shzjw": Down()})
 
 
 if __name__ == "__main__":
