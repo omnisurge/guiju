@@ -11,72 +11,14 @@ import argparse
 from ... import currency as currency_mod
 from ... import localstatus
 from ... import report as render
-from ...application.resolve import ref_is_code, resolve
+from ...application.resolve import local_currency_records, ref_is_code, resolve
+from ...application.verification import VerificationRequest
 from ...domain import atlas
 from ...domain.availability import note as availability_note
 from ...domain.availability import state
-from ...domain.currency_check import completeness_of, empty_authoritative_of
+from ...domain.currency_evidence import CurrencyEvidence
 from ...errors import AmbiguousTarget, NoCurrencyRecord, NotIndexed, SourceUnreachable
 from ...ports.store import StorePort
-
-
-class _ReplayCurrency:
-    """同一编号只问一次时效服务 —— 第二次查询会把 from_cache 谎报成"服务不可达"。
-
-    which 自己先查一次；resolve 的 _by_code 在没有本地编号时会再查一次，第二次落到
-    native 的 TTL 缓存上，from_cache 变 True、--json 就报 currency_from_cache=true。
-    这里按规范化编号记住第一次的结果（异常也记住），重复查询不再打网，也不覆盖
-    from_cache / stale / cache_age_days（它们留在内层对象上，只由真实查询改写）。
-    """
-
-    def __init__(self, inner) -> None:
-        self.inner = inner
-        self._memo: dict[str, object] = {}
-
-    def __getattr__(self, name):  # name / from_cache / stale / cache_age_days / upstream_error
-        return getattr(self.inner, name)
-
-    def lookup(self, code: str) -> list:
-        from ...domain.codes import normalize_key
-
-        key = atlas.normalize_code(code) if atlas.is_atlas_code(code or "") else normalize_key(code or "")
-        if key in self._memo:
-            got = self._memo[key]
-            if isinstance(got, Exception):
-                raise got
-            return list(got)  # type: ignore[arg-type]
-        try:
-            records = self.inner.lookup(code)
-        except Exception as exc:
-            self._memo[key] = exc
-            raise
-        self._memo[key] = records
-        return records
-
-
-def _currency_inner(cur):
-    """CachedCurrency 把真正的服务藏在 .inner；对其它实现返回自身。"""
-    return getattr(cur, "inner", cur)
-
-
-def _currency_stale(cur):
-    """上游刚失败、靠旧缓存回答 → True；未命中缓存 → False；老适配器没有这个字段 → None。"""
-    inner = _currency_inner(cur)
-    stale = getattr(cur, "stale", None)
-    if stale is None:
-        stale = getattr(inner, "stale", None)
-    return stale
-
-
-def _currency_upstream_error(cur) -> str | None:
-    """最近一次上游失败的描述；没失败 / 字段不存在 → None。可能是异常对象，转 str。"""
-    inner = _currency_inner(cur)
-    err = getattr(cur, "upstream_error", None)
-    if err is None:
-        err = getattr(inner, "upstream_error", None)
-    if err is None:
-        return None
-    return err if isinstance(err, str) else str(err)
 
 
 def run(store: StorePort, args: argparse.Namespace) -> int:
@@ -86,31 +28,42 @@ def run(store: StorePort, args: argparse.Namespace) -> int:
         if ctx is not None and getattr(ctx, "currency", None) is not None
         else currency_mod.CachedCurrency(store=store)
     )
-    cur = _ReplayCurrency(base_currency)
+    cur = VerificationRequest(base_currency)
+    evidence = CurrencyEvidence.from_source(base_currency) if args.offline else CurrencyEvidence(stale=False)
     # 名称（CJK）输入时效服务必然"没收录"：只有编号形态才问时效。
     # W3-6：地标代码的 20/34 不是命令失败 —— 时效路由可能没覆盖上海体系，
     # 源站自己有现行/废止结论，继续走下面的 localstatus 分支。
     records = []
     if not args.offline and ref_is_code(args.ref):
         try:
-            records = cur.lookup(args.ref)
+            evidence = cur.query(args.ref)
+            records = list(evidence.results)
         except (SourceUnreachable, NoCurrencyRecord):
             if not localstatus.is_local_code(args.ref):
                 raise
             records = []
     source_name = cur.name
-    endpoint = currency_mod.endpoint_of(_currency_inner(base_currency))
+    endpoint = currency_mod.endpoint_of(getattr(base_currency, "inner", base_currency))
+    sources = getattr(ctx, "sources", None) if ctx is not None else None
     if not records and not args.offline and localstatus.is_local_code(args.ref):
-        # 地方标准：源站自己就有现行/废止结论，不必依赖外部时效服务
+        # 地方标准：源站自己就有现行/废止结论，不必依赖外部时效服务。
+        # 选哪个源由应用层按注册表能力统一决定，这里不再写死 shzjw。
+        if sources is None:
+            from ...sources import registry
+
+            sources = registry()
         try:
-            records = localstatus.records(args.ref)
-            source_name = "shzjw"
+            records = local_currency_records(args.ref, sources=sources)
+            if records:
+                source_name = next((r.source for r in records if r.source), source_name)
+                # 兜底只返回记录，不沿用主查询的权威空、完整性、缓存或端点。
+                evidence = CurrencyEvidence(args.ref, tuple(records), source_name, stale=False)
+                endpoint = None
         # 只有"源没收录 / 源不可达"才退回空记录；合规拦截等必须照常传播
         except (NotIndexed, SourceUnreachable):
             records = []
 
     is_atlas = atlas.is_atlas_code(args.ref) or any(r.source == "chinabuilding" for r in records)
-    sources = getattr(ctx, "sources", None) if ctx is not None else None
     if sources is None and not is_atlas:
         from ...sources import registry
 
@@ -139,8 +92,8 @@ def run(store: StorePort, args: argparse.Namespace) -> int:
     # W3/P1-4：complete=False 表示这次答案没取全（空结果可能是漏记录，不是"没有"）。
     # W3-2：empty_authoritative=True 时例外 —— 源明确回答"没有这条编号"，
     # 只是明文回退导致 complete=False，不能再说"可能漏判"。
-    currency_complete, incomplete_reason = completeness_of(cur)
-    currency_empty_authoritative = empty_authoritative_of(cur)
+    currency_complete, incomplete_reason = evidence.complete, evidence.incomplete_reason
+    currency_empty_authoritative = evidence.empty_authoritative
 
     atlas_hint = ""
     if is_atlas:
@@ -197,10 +150,10 @@ def run(store: StorePort, args: argparse.Namespace) -> int:
         "query": args.ref,
         "currency_source": source_name,
         "currency_endpoint": endpoint,
-        "currency_from_cache": bool(getattr(cur, "from_cache", False)),
-        "currency_cache_age_days": getattr(cur, "cache_age_days", None),
-        "currency_stale": _currency_stale(cur),
-        "currency_upstream_error": _currency_upstream_error(cur),
+        "currency_from_cache": evidence.from_cache,
+        "currency_cache_age_days": evidence.cache_age_days,
+        "currency_stale": evidence.stale,
+        "currency_upstream_error": evidence.upstream_error,
         "currency_complete": currency_complete,
         "currency_empty_authoritative": currency_empty_authoritative,
         "currency_incomplete_reason": incomplete_reason or None,

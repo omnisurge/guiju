@@ -19,7 +19,14 @@ from guiju.cli import main
 from guiju.currency import NullCurrency, Record
 from guiju.domain.cite import build_citation, normalize_clause
 from guiju.domain.currency_check import CurrencyCheck, CurrencyState
-from guiju.errors import AmbiguousCode, NoCurrencyRecord, NotIndexed, SourceUnreachable
+from guiju.errors import (
+    AmbiguousCode,
+    ComplianceDenied,
+    NoCurrencyRecord,
+    NotIndexed,
+    SourceUnreachable,
+)
+from guiju.sources import shzjw as shzjw_source
 from guiju.store.sqlite import Store
 
 
@@ -162,6 +169,44 @@ class CitationTest(unittest.TestCase):
         self.assertTrue(any("歧义" in w for w in warnings))
 
 
+class CiteScopeTest(_CiteCase):
+    def test_strict_version_does_not_verify_clause(self):
+        payload = self._run(_CompleteCurrency, strict=True, clause="第5.2.1条")
+        self.assertEqual(payload["warnings"], [])
+        scope = payload["verification_scope"]
+        self.assertEqual(scope["version"]["state"], "checked")
+        self.assertEqual(scope["clause"], {"state": "not_checked", "reason": "no_clause_evidence"})
+
+    def test_incomplete_and_offline_are_not_checked(self):
+        for cur, offline, reason in [(_IncompleteCurrency, False, "incomplete"),
+                                     (_CompleteCurrency, True, "offline")]:
+            scope = self._run(cur, offline=offline, clause=None)["verification_scope"]
+            self.assertEqual(scope["clause"], {"state": "not_requested"})
+            self.assertEqual(scope["version"]["state"], "not_checked")
+            self.assertEqual(scope["version"]["reason"], reason)
+
+    def test_explicit_clause_notice_does_not_withdraw_version(self):
+        url = "https://www.mohurd.gov.cn/notice.html"
+        self.store.upsert_announcement(url, "2024-01-01", "局部废止公告", "某标准", "national")
+        sentence = "废止《某标准》GB 1-2020第5.2.1条"
+        from guiju.domain.codes import classify
+
+        codes = classify(sentence, "某标准")
+        self.assertEqual(codes.mentions[0].role.value, "mentioned")
+        self.store.persist_codes(2, codes, "某标准")
+        self.store.commit()
+        payload = self._run(_CompleteCurrency, strict=True)
+        self.assertEqual(payload["status"], "current")
+        clause = payload["verification_scope"]["clause"]
+        self.assertEqual(clause["state"], "affected")
+        self.assertEqual(clause["notices"], [{"code": "GB 1-2020", "clause": "5.2.1",
+                                              "evidence": sentence, "published_on": "2024-01-01", "url": url}])
+        for text in ["不予" + sentence, sentence + "0", sentence + "…", sentence.replace("2020", "2019")]:
+            self.store.db.execute("UPDATE mention SET evidence=? WHERE ann_id=2", (text,))
+            scope = self._run(_CompleteCurrency)["verification_scope"]
+            self.assertEqual(scope["clause"]["state"], "not_checked", text)
+
+
 class StrictOfflineConflictTest(unittest.TestCase):
     """--strict 与 --offline 相加只能静默降级，必须当场拒掉（exit 2）。"""
 
@@ -286,6 +331,58 @@ class CiteOfflineTest(_CiteCase):
         self.assertEqual(emitted["status"], "unknown")
         self.assertEqual(emitted["warnings"], [], "离线是用户显式选择，不靠 warning 兜底")
         self.assertEqual(emitted["currency_check"]["state"], "offline")
+
+
+class CiteLocalFallbackComplianceTest(_CiteCase):
+    """ADR 0011 D1 前置：地标兜底查询命中合规护栏时，两种模式都必须原样退出 40。"""
+
+    def _target(self):
+        target = super()._target()
+        target["code_key"] = "DG/TJ08-2007"
+        target["code_display"] = "DG/TJ08-2007"
+        target["confidence"] = "parsed"
+        return target
+
+    def _run(self, *, strict=False):
+        # 主查询返回空 → 走上海地标兜底；兜底在真实链路里由元数据端点返回网页
+        # 错误页触发 ComplianceDenied（guiju/net/metadata.py:217）。这里把网络边界
+        # 替换成同样的合规拒绝，其余仍是真实 local_records/源注册表路径。
+        args = argparse.Namespace(
+            ref="DG/TJ08-2007",
+            clause="5.2.1",
+            strict=strict,
+            offline=False,
+            format="json",
+            app_context=AppContext(
+                store=self.store,
+                currency=_EmptyCurrency(),
+                sources={"shzjw": shzjw_source.SOURCE},
+                offline=False,
+            ),
+        )
+        with (
+            mock.patch.object(cite_app, "resolve", return_value=self._target()),
+            mock.patch.object(
+                shzjw_source.core,
+                "find",
+                side_effect=ComplianceDenied("元数据 JSON 端点返回网页错误页"),
+            ),
+        ):
+            return cite_app.run(self.store, args)
+
+    def test_non_strict_local_fallback_propagates_compliance_denied(self):
+        with self.assertRaises(ComplianceDenied) as cm:
+            self._run()
+        self.assertEqual(cm.exception.exit, 40)
+        self.assertEqual(cm.exception.reason, "compliance")
+        self.assertNotIn("cite", cm.exception.payload())
+
+    def test_strict_local_fallback_propagates_compliance_denied(self):
+        with self.assertRaises(ComplianceDenied) as cm:
+            self._run(strict=True)
+        self.assertEqual(cm.exception.exit, 40)
+        self.assertEqual(cm.exception.reason, "compliance")
+        self.assertNotIn("cite", cm.exception.payload())
 
 
 class CiteStatusWarningsTest(_CiteCase):

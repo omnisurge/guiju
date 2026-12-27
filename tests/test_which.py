@@ -12,6 +12,7 @@ import unittest
 from argparse import Namespace
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from guiju import currency as currency_mod
@@ -22,9 +23,34 @@ from guiju.cli import main
 from guiju.cli.commands import which as which_mod
 from guiju.currency import Record
 from guiju.currency.model import QueryCancelled
-from guiju.errors import ComplianceDenied, NeedsHuman, NoCurrencyRecord, SourceUnreachable
+from guiju.errors import ComplianceDenied, NeedsHuman, NoCurrencyRecord, NotIndexed, SourceUnreachable
 from guiju.sources import shzjw as shzjw_source
 from guiju.store.sqlite import Store
+
+
+def _find_source(sid, hits):
+    """地名源替身：只在类上声明 find()，供能力路由选中。"""
+
+    class Source:
+        id = sid
+
+        def __init__(self):
+            self.calls = []
+
+        def find(self, ref, *, prefer_exact=True):
+            self.calls.append((ref, prefer_exact))
+            return list(hits)
+
+    return Source()
+
+
+class _CatalogOnlySource:
+    """只有目录检索能力：不能被地方标准兜底当成时效源。"""
+
+    id = "mohurd"
+
+    def catalog_page(self, page_no, page_size):
+        return [], 0
 
 
 class WhichSingleLookupTest(unittest.TestCase):
@@ -168,9 +194,26 @@ class WhichLocalFallbackTest(unittest.TestCase):
         self.store = Store(Path(self.tmp.name) / "c.db")
         self.addCleanup(self.store.close)
 
-    def _run(self, ref, *, currency_lookup, local_records=None, resolve_error=None):
+    def _run(self, ref, *, currency_lookup, local_records=None, resolve_error=None, sources=None):
         emitted = {}
         notes = []
+        if sources is None:
+            sources = {}
+            if local_records is not None:
+                hits = [
+                    record
+                    if isinstance(record, dict)
+                    else {
+                        "code": record.code,
+                        "status": record.status,
+                        "name": record.name,
+                        "implement_on": record.implement_date,
+                    }
+                    for record in local_records
+                ]
+                sources = {"shzjw": _find_source("shzjw", hits)}
+        args = Namespace(ref=ref, offline=False)
+        args.app_context = SimpleNamespace(sources=sources, currency=None)
         patches = [
             mock.patch.dict(os.environ, {"GUIJU_NO_AUTO_SYNC": "1"}),
             mock.patch.object(currency_mod.CachedCurrency, "lookup", side_effect=currency_lookup),
@@ -178,14 +221,12 @@ class WhichLocalFallbackTest(unittest.TestCase):
             mock.patch.object(which_mod.render, "note", side_effect=notes.append),
             mock.patch.object(which_mod.render, "out", lambda *a, **k: None),
         ]
-        if local_records is not None:
-            patches.append(mock.patch("guiju.localstatus.records", return_value=local_records))
         if resolve_error is not None:
             patches.append(mock.patch.object(which_mod, "resolve", side_effect=resolve_error))
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
-        return which_mod.run(self.store, Namespace(ref=ref, offline=False)), emitted, notes
+        return which_mod.run(self.store, args), emitted, notes
 
     def test_initial_unreachable_falls_back_to_local(self):
         rc, emitted, _ = self._run(
@@ -252,24 +293,81 @@ class WhichLocalFallbackTest(unittest.TestCase):
             "DG/TJ08-2007", searcher=shzjw_source.search, prefer_exact=False
         )
 
-    def test_localstatus_uses_prefer_exact_false_for_base_and_true_for_version(self):
-        with mock.patch.object(localstatus.shzjw, "find", return_value=[]) as find:
+    def test_localstatus_records_delegates_to_application_selection(self):
+        source = _find_source("shzjw", [])
+        with mock.patch("guiju.sources.registry", return_value={"shzjw": source}):
             localstatus.records("DG/TJ08-2007")
-        find.assert_called_once_with("DG/TJ08-2007", prefer_exact=False)
-        with mock.patch.object(localstatus.shzjw, "find", return_value=[]) as find:
+        self.assertEqual(source.calls, [("DG/TJ08-2007", False)])
+        with mock.patch("guiju.sources.registry", return_value={"shzjw": source}):
             localstatus.records("DG/TJ08-2007-2026")
-        find.assert_called_once_with("DG/TJ08-2007-2026", prefer_exact=True)
+        self.assertEqual(source.calls[-1], ("DG/TJ08-2007-2026", True))
 
-    def test_local_records_uses_prefer_exact_flag(self):
-        source = mock.Mock()
-        source.api_mode = True
-        source.id = "shzjw"
-        source.find.return_value = []
-        lookup_mod.local_records("DG/TJ08-2007", sources={"shzjw": source})
-        source.find.assert_called_once_with("DG/TJ08-2007", prefer_exact=False)
-        source.find.reset_mock()
-        lookup_mod.local_records("DG/TJ08-2007-2026", sources={"shzjw": source})
-        source.find.assert_called_once_with("DG/TJ08-2007-2026", prefer_exact=True)
+    def test_local_currency_records_uses_prefer_exact_flag(self):
+        source = _find_source("shzjw", [])
+        lookup_mod.local_currency_records("DG/TJ08-2007", {"shzjw": source})
+        self.assertEqual(source.calls, [("DG/TJ08-2007", False)])
+        source.calls.clear()
+        lookup_mod.local_currency_records("DG/TJ08-2007-2026", {"shzjw": source})
+        self.assertEqual(source.calls, [("DG/TJ08-2007-2026", True)])
+
+    def test_local_fallback_reports_source_that_answered(self):
+        api = _find_source(
+            "shzjw",
+            [{"code": "DG/TJ08-2007-2026", "status": "current", "name": "地质灾害"}],
+        )
+        rc, emitted, _ = self._run(
+            "DG/TJ08-2007",
+            currency_lookup=lambda code: [],
+            sources={"mohurd": _CatalogOnlySource(), "shzjw": api},
+            resolve_error=NotIndexed("not indexed"),
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(emitted["currency_source"], "shzjw")
+        self.assertEqual([r["code"] for r in emitted["currency"]], ["DG/TJ08-2007-2026"])
+
+    def test_local_hit_does_not_inherit_empty_or_cached_evidence(self):
+        from guiju.currency.native import Outcome
+
+        class Backend:
+            name = "native"
+
+            def query(self, ref):
+                return Outcome((), "primary", complete=False, empty_authoritative=True, insecure_transport=True)
+
+        api = _find_source("shzjw", [{"code": "DG/TJ08-2007-2026", "status": "current"}])
+        ctx = SimpleNamespace(currency=Backend(), sources={"shzjw": api})
+        with mock.patch.object(which_mod.render, "emit") as emit, mock.patch.object(which_mod.render, "out"):
+            which_mod.run(self.store, Namespace(ref="DG/TJ08-2007", offline=False, app_context=ctx))
+        payload = emit.call_args.args[0]
+        self.assertEqual(payload["currency"][0]["status"], "current")
+        self.assertFalse(payload["currency_empty_authoritative"])
+        self.assertIsNone(payload["currency_complete"])
+        self.assertIsNone(payload["currency_incomplete_reason"])
+        self.assertIsNone(payload["currency_endpoint"])
+
+    def test_local_fallback_compliance_denied_stops(self):
+        class Blocked:
+            id = "shzjw"
+
+            def find(self, ref, *, prefer_exact=True):
+                raise ComplianceDenied("captcha")
+
+        with self.assertRaises(ComplianceDenied):
+            self._run(
+                "DG/TJ08-2007",
+                currency_lookup=lambda code: [],
+                sources={"shzjw": Blocked()},
+            )
+
+    def test_local_fallback_does_not_query_catalog_only_source(self):
+        rc, emitted, _ = self._run(
+            "DG/TJ08-2007",
+            currency_lookup=lambda code: [],
+            sources={"mohurd": _CatalogOnlySource()},
+            resolve_error=NotIndexed("not indexed"),
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(emitted["currency"], [])
 
     def test_base_code_keeps_current_year_version(self):
         current = shzjw_source._record({

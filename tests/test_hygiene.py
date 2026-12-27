@@ -126,50 +126,34 @@ class DocConstraintTest(unittest.TestCase):
 
 
 class ReleaseVersionConstraintTest(unittest.TestCase):
-    """发版文档一致性：版本/计数/39/39 必须与 _version.py 同源（2026-11-22 新增）。"""
+    """文档一致性由 check-release 检查；用反例验证发布门不会采信旧版成绩。"""
 
-    def test_current_version_consistent_across_release_docs(self):
-        pretty = _pretty_version(_current_version())
-        self.assertIn(f"| 版本 | `{pretty}`（schema v2） |", _read("README.md"))
-        handoff_head = "\n".join(_read("HANDOFF.md").splitlines()[:10])
-        self.assertIn(f"状态：**v{pretty} 已发布**", handoff_head)
-        self.assertIn(f"# guiju v{pretty} 安装与自部署", _read("INSTALL.md"))
-        acceptance_head = "\n".join(_read("docs/ACCEPTANCE.md").splitlines()[:8])
-        self.assertIn(f"最新发布验收：**v{pretty}", acceptance_head)
-        # 发布文档不得把旧版本写成当前版本（历史段允许保留，见下面 history 测试）
-        for rel in ("README.md", "HANDOFF.md", "INSTALL.md"):
-            self.assertNotIn("1.2.0-alpha.3", _read(rel), f"{rel} 仍把旧版本写成当前")
-        self.assertNotIn("1.2.0-alpha.3", acceptance_head.splitlines()[2])
+    def test_release_requires_current_successful_live_run(self):
+        import runpy
+        from unittest import mock
 
-    def test_current_test_count_consistent(self):
-        readme = re.search(r"\|\s*单测 / 端到端\s*\|\s*(\d+) 项单测", _read("README.md"))
-        handoff = re.search(
-            r"单测 \*\*(\d+) 项\*\*",
-            "\n".join(_read("HANDOFF.md").splitlines()[:10]),
-        )
-        acceptance = re.search(
-            r"\*\*(\d+) 项单测\*\*",
-            "\n".join(_read("docs/ACCEPTANCE.md").splitlines()[:8]),
-        )
-        self.assertIsNotNone(readme, "README 缺少当前单测计数")
-        self.assertIsNotNone(handoff, "HANDOFF 首段缺少当前单测计数")
-        self.assertIsNotNone(acceptance, "ACCEPTANCE 顶部缺少当前单测计数")
-        counts = {int(readme.group(1)), int(handoff.group(1)), int(acceptance.group(1))}
-        self.assertEqual(len(counts), 1, f"README/HANDOFF/ACCEPTANCE 的当前单测计数不一致：{counts}")
-        self.assertGreater(counts.pop(), 0)
+        gate = runpy.run_path(str(ROOT / "scripts/check-release.py"))
+        check_docs = gate["check_docs"]
+        pretty = gate["_pretty_version"](gate["_source_version"]())
+        for result, accepted in (
+            ("待验收", False), ("38/39 通过，跳过 0", False), ("39/39 通过，跳过 1", False),
+            ("39/39 通过，跳过 0", True), ("40/40 通过，跳过 0", True),
+        ):
+            def fake_read(rel, result=result):
+                if str(rel) == "docs/ACCEPTANCE.md":
+                    return (
+                        f"## v{pretty}（候选）\n- 单测：123/123 通过\n- 完整联网 e2e：{result}\n"
+                        "## v0.1.0（历史）\n- 完整联网 e2e：39/39 通过，跳过 0\n"
+                    )
+                return _read(rel)
 
-    def test_current_e2e_claims_39_39(self):
-        self.assertIn("39/39", _read("README.md"), "README 未写完整联网 e2e 39/39")
-        self.assertIn(
-            "39/39",
-            "\n".join(_read("HANDOFF.md").splitlines()[:10]),
-            "HANDOFF 首段未写完整联网 e2e 39/39",
-        )
-        self.assertIn(
-            "39/39",
-            "\n".join(_read("docs/ACCEPTANCE.md").splitlines()[:8]),
-            "ACCEPTANCE 顶部未写完整联网 e2e 39/39",
-        )
+            with self.subTest(result=result), mock.patch.dict(check_docs.__globals__, {
+                "_read": fake_read, "_discovered_test_count": lambda: 123,
+            }):
+                checker = gate["Checker"]("release")
+                check_docs(checker, allow_unreleased=False)
+                failures = [msg for msg in checker.failures if "联网" in msg]
+                self.assertEqual(not failures, accepted, failures)
 
     def test_changelog_top_matches_current_version(self):
         version = _current_version()
@@ -201,7 +185,7 @@ class ReleaseVersionConstraintTest(unittest.TestCase):
         self.assertTrue(audits, f"缺少 docs/audit/release-{version}-*.md 发版记录")
         text = audits[0].read_text(encoding="utf-8")
         self.assertIn(f"v{pretty}", text)
-        self.assertIn("39/39", text)
+        self.assertIn("ACCEPTANCE.md", text)
         self.assertTrue((ROOT / "docs/releases" / f"v{pretty}.md").is_file(), "缺少 release notes")
 
     def test_history_readings_preserved(self):

@@ -18,6 +18,7 @@ from unittest import mock
 
 from guiju.application import AppContext
 from guiju.application.pull import _pull_one
+from guiju.currency import NullCurrency
 from guiju.domain.announcement import classify_title, extract_names, match_name, names_of
 from guiju.domain.attachment import Attachment, Verdict, pick
 from guiju.errors import AmbiguousAttachment, AmbiguousCode
@@ -25,9 +26,9 @@ from guiju.store.sqlite import Store
 
 from .paths import FIXTURES
 
-_ROWS = json.loads(
-    (FIXTURES / "announcements" / "multi_name_20261118.json").read_text(encoding="utf-8")
-)["announcements"]
+_ROWS = json.loads((FIXTURES / "announcements" / "multi_name_20261118.json").read_text(encoding="utf-8"))[
+    "announcements"
+]
 
 MULTI = next(row for row in _ROWS if row["id"] == 293)
 THREE = next(row for row in _ROWS if row["id"] == 3254)
@@ -73,8 +74,10 @@ class ExtractNamesTest(unittest.TestCase):
 
     def test_names_of_falls_back_to_doc_name(self):
         # shzjw 这类 api_mode 源没有公告页标题：名称就是落库的 name
-        self.assertEqual(names_of("地质灾害危险性评估技术标准", "地质灾害危险性评估技术标准"),
-                         ("地质灾害危险性评估技术标准",))
+        self.assertEqual(
+            names_of("地质灾害危险性评估技术标准", "地质灾害危险性评估技术标准"),
+            ("地质灾害危险性评估技术标准",),
+        )
         self.assertEqual(names_of("", ""), ())
         self.assertEqual(names_of(MULTI["title"], MULTI["doc_name"]), tuple(MULTI["names"]))
 
@@ -171,8 +174,7 @@ class PickMultiNameTest(unittest.TestCase):
 
     def test_multi_book_by_name_with_single_matching_attachment_is_ok(self):
         # 用户指明了第二本，且页面上就这一份、标签也对得上 → 可以下
-        only = [Attachment(
-            url="https://www.mohurd.gov.cn/dl/b.pdf", label="湿地保护工程项目建设标准")]
+        only = [Attachment(url="https://www.mohurd.gov.cn/dl/b.pdf", label="湿地保护工程项目建设标准")]
         got = pick(
             only,
             tuple(MULTI["names"]),
@@ -229,6 +231,13 @@ class _FakeSource:
         return 2048, "pdf", None
 
 
+class _ApiOnlySource:
+    """像上海地标源那样只有 API、没有公告详情页的源。"""
+
+    api_mode = True
+    id = "mohurd"
+
+
 class PullMultiNameTest(unittest.TestCase):
     """pull 的入口分流：按名称用该名称，按编号/ID 在标题多本时 33。"""
 
@@ -279,7 +288,10 @@ class PullMultiNameTest(unittest.TestCase):
 
     def test_pull_by_second_name_uses_that_name(self):
         payload, source, _ = self._run(
-            MULTI, MULTI["names"][1], "name", expect_ambiguous=False,
+            MULTI,
+            MULTI["names"][1],
+            "name",
+            expect_ambiguous=False,
             text="现批准《湿地保护工程项目建设标准》，编号为GB 2-2020。",
         )
         self.assertTrue(payload["ok"])
@@ -317,19 +329,26 @@ class PullRealStoreTest(unittest.TestCase):
         self.store = Store(Path(self.tmp.name) / "c.db")
         self.addCleanup(self.store.close)
         self.store.upsert_announcement(
-            MULTI["url"], MULTI["published_on"], MULTI["title"],
-            MULTI["doc_name"], "other",
+            MULTI["url"],
+            MULTI["published_on"],
+            MULTI["title"],
+            MULTI["doc_name"],
+            "other",
         )
         self.store.commit()
 
     def _target(self, via, ref):
         ann = dict(self.store.get_ann(1))
         return {
-            "ann": ann, "code_key": None, "code_display": None,
-            "confidence": "unknown", "via": via, "status": "",
+            "ann": ann,
+            "code_key": None,
+            "code_display": None,
+            "confidence": "unknown",
+            "via": via,
+            "status": "",
         }
 
-    def _run(self, text, via, ref, expect_error=None):
+    def _run(self, text, via, ref, expect_error=None, *, code_key=None):
         source = _FakeSource(attachments_for(MULTI), text=text)
         args = argparse.Namespace(
             force=False,
@@ -337,8 +356,11 @@ class PullRealStoreTest(unittest.TestCase):
             out=None,
             app_context=AppContext(store=self.store, currency=mock.Mock(), sources={}),
         )
+        target = self._target(via, ref)
+        if code_key:
+            target.update(code_key=code_key, code_display=ref, confidence="parsed")
         with (
-            mock.patch("guiju.application.pull.resolve", return_value=self._target(via, ref)),
+            mock.patch("guiju.application.pull.resolve", return_value=target),
             mock.patch("guiju.application.pull.find_cached", return_value=None),
             mock.patch("guiju.application.pull.sha256_file", return_value="0" * 64),
             mock.patch("guiju.application.pull.sha256_bytes", return_value="key"),
@@ -359,6 +381,19 @@ class PullRealStoreTest(unittest.TestCase):
         self.assertEqual(source.downloads, [])
         self.assertEqual(self.store.mentions_for(1), [])
 
+    def test_selecting_one_book_does_not_certify_conflicting_codes_of_another(self):
+        first, second = MULTI["names"]
+        text = (
+            f"现批准《{first}》，编号为GB 1-2020。"
+            f"现批准《{second}》，编号为GB 2-2020。"
+            f"现批准《{second}》，编号为GB 3-2020。"
+        )
+        self._run(text, "name", first)
+        confidence = {m["code_key"]: m["confidence"] for m in self.store.mentions_for(1)}
+        self.assertEqual(confidence, {
+            "GB1-2020": "parsed", "GB2-2020": "ambiguous", "GB3-2020": "ambiguous",
+        })
+
     def test_second_name_with_second_code_uses_it(self):
         text = (
             "现批准《自然保护区工程项目建设标准》，编号为GB 1-2020。"
@@ -368,7 +403,217 @@ class PullRealStoreTest(unittest.TestCase):
         self.assertEqual(payload["code"], "GB 2-2020")
         self.assertEqual(source.downloads, [attachments_for(MULTI)[1].url])
         rows = self.store.mentions_for(1)
-        self.assertEqual([r["code_key"] for r in rows], ["GB2-2020"])
+        self.assertEqual([r["code_key"] for r in rows], ["GB1-2020", "GB2-2020"])
+
+    def test_verification_matches_second_book_code_not_only_announcement_primary(self):
+        from types import SimpleNamespace
+
+        from guiju.application.resolve import _verify_by_primary_code
+
+        text = (
+            "现批准《自然保护区工程项目建设标准》，编号为GB 1-2020。"
+            "现批准《湿地保护工程项目建设标准》，编号为GB 2-2020。"
+        )
+        hits = [SimpleNamespace(entry={"id": 1})]
+        verified = _verify_by_primary_code(self.store, hits, "GB2-2020", lambda _url: text)
+        self.assertEqual(verified, hits)
+
+    def test_cold_cite_by_code_reads_unique_book_evidence(self):
+        from guiju.application import cite as cite_app
+        from guiju.domain.currency_check import CurrencyCheck, CurrencyState
+
+        text = (
+            "现批准《自然保护区工程项目建设标准》，编号为GB 1-2020。"
+            "现批准《湿地保护工程项目建设标准》，编号为GB 2-2020。"
+        )
+        source = _FakeSource(attachments_for(MULTI), text=text)
+        target = self._target("code_local", "GB 2-2020")
+        target.update(code_key="GB2-2020", code_display="GB 2-2020", confidence="parsed")
+        args = argparse.Namespace(
+            ref="GB 2-2020",
+            clause="",
+            strict=False,
+            offline=False,
+            format="json",
+            app_context=AppContext(store=self.store, currency=NullCurrency(), sources={"mohurd": source}),
+        )
+        with (
+            mock.patch.object(cite_app, "resolve", return_value=target),
+            mock.patch.object(
+                cite_app,
+                "check_currency",
+                return_value=CurrencyCheck(CurrencyState.OFFLINE),
+            ),
+        ):
+            emitted = cite_app.run(self.store, args)
+        self.assertEqual(emitted["name"], MULTI["names"][1])
+        self.assertEqual(emitted["code"], "GB 2-2020")
+        self.assertEqual([m["code_key"] for m in self.store.mentions_for(1)], ["GB1-2020", "GB2-2020"])
+
+    def test_citing_one_book_does_not_discard_another_book_evidence(self):
+        from guiju.application import cite as cite_app
+        from guiju.domain.currency_check import CurrencyCheck, CurrencyState
+
+        text = (
+            "现批准《自然保护区工程项目建设标准》，编号为GB 1-2020。"
+            "现批准《湿地保护工程项目建设标准》，编号为GB 2-2020。"
+        )
+        source = _FakeSource(attachments_for(MULTI), text=text)
+        args = argparse.Namespace(
+            ref=MULTI["names"][1],
+            clause="",
+            strict=False,
+            offline=False,
+            format="json",
+            app_context=AppContext(store=self.store, currency=NullCurrency(), sources={"mohurd": source}),
+        )
+        target = self._target("name", MULTI["names"][1])
+        with (
+            mock.patch.object(cite_app, "resolve", return_value=target),
+            mock.patch.object(
+                cite_app,
+                "check_currency",
+                return_value=CurrencyCheck(CurrencyState.OFFLINE),
+            ),
+        ):
+            second = cite_app.run(self.store, args)
+        self.assertEqual(second["name"], MULTI["names"][1])
+        args.ref = MULTI["names"][0]
+        target_first = self._target("name", MULTI["names"][0])
+        with (
+            mock.patch.object(cite_app, "resolve", return_value=target_first),
+            mock.patch.object(
+                cite_app,
+                "check_currency",
+                return_value=CurrencyCheck(CurrencyState.OFFLINE),
+            ),
+        ):
+            first = cite_app.run(self.store, args)
+        self.assertEqual(first["name"], MULTI["names"][0])
+        self.assertEqual([m["code_key"] for m in self.store.mentions_for(1)], ["GB1-2020", "GB2-2020"])
+
+    def _cite_target(self, via, code_key=None, code_display=None):
+        target = self._target(via, code_display or "")
+        if code_key:
+            target.update(code_key=code_key, code_display=code_display, confidence="parsed")
+        return target
+
+    def _cite_args(self, ref, *, offline, sources):
+        return argparse.Namespace(
+            ref=ref,
+            clause="",
+            strict=False,
+            offline=offline,
+            format="json",
+            app_context=AppContext(
+                store=self.store,
+                currency=NullCurrency(),
+                sources=sources,
+                offline=offline,
+            ),
+        )
+
+    def _edition_title(self, code_key):
+        row = self.store.db.execute(
+            "SELECT title FROM edition WHERE code_key=?", (code_key,)
+        ).fetchone()
+        return row["title"] if row else None
+
+    def test_cold_code_cite_without_evidence_is_ambiguous_offline(self):
+        # 冷目录 + 离线：mentions 为空时 doc_name 只是标题里的第一本，
+        # 不能因为是「编号查询」就把第一本写进引用。
+        from guiju.application import cite as cite_app
+
+        target = self._cite_target("code_local", "GB2-2020", "GB 2-2020")
+        args = self._cite_args("GB 2-2020", offline=True, sources={})
+        with (
+            mock.patch.object(cite_app, "resolve", return_value=target),
+            self.assertRaises(AmbiguousCode),
+        ):
+            cite_app.run(self.store, args)
+        self.assertEqual(self.store.mentions_for(1), [])
+
+    def test_cold_code_cite_without_detail_source_is_ambiguous(self):
+        # 冷目录 + 归属源没有 detail：同样没有书名证据，不能回退第一本。
+        from guiju.application import cite as cite_app
+
+        target = self._cite_target("code_local", "GB2-2020", "GB 2-2020")
+        args = self._cite_args(
+            "GB 2-2020", offline=False, sources={"mohurd": _ApiOnlySource()}
+        )
+        with (
+            mock.patch.object(cite_app, "resolve", return_value=target),
+            self.assertRaises(AmbiguousCode),
+        ):
+            cite_app.run(self.store, args)
+        self.assertEqual(self.store.mentions_for(1), [])
+
+    def test_cold_code_cite_persists_chosen_book_as_edition_title(self):
+        # 冷目录按乙的编号选书时，edition.title 必须写乙，不能沿用标题里的甲。
+        from guiju.application import cite as cite_app
+        from guiju.domain.currency_check import CurrencyCheck, CurrencyState
+
+        text = (
+            f"现批准《{MULTI['names'][0]}》，编号为GB 1-2020。"
+            f"现批准《{MULTI['names'][1]}》，编号为GB 2-2020。"
+        )
+        source = _FakeSource(attachments_for(MULTI), text=text)
+        target = self._cite_target("code_local", "GB2-2020", "GB 2-2020")
+        args = self._cite_args("GB 2-2020", offline=False, sources={"mohurd": source})
+        with (
+            mock.patch.object(cite_app, "resolve", return_value=target),
+            mock.patch.object(
+                cite_app,
+                "check_currency",
+                return_value=CurrencyCheck(CurrencyState.OFFLINE),
+            ),
+        ):
+            emitted = cite_app.run(self.store, args)
+        self.assertEqual(emitted["name"], MULTI["names"][1])
+        self.assertEqual(self._edition_title("GB2-2020"), MULTI["names"][1])
+
+    def test_cold_code_cite_with_two_decisive_numbers_for_one_book_is_ambiguous(self):
+        # 同一本书在正文里有两个决定性编号：不能拿用户给的其中一个硬写。
+        from guiju.application import cite as cite_app
+        from guiju.domain.currency_check import CurrencyCheck, CurrencyState
+
+        book = MULTI["names"][1]
+        text = (
+            f"现批准《{book}》，编号为JGJ 2-2020。"
+            f"现批准《{book}》，编号为JGJ/T 2-2020。"
+        )
+        source = _FakeSource(attachments_for(MULTI), text=text)
+        target = self._cite_target("code_local", "JGJ2-2020", "JGJ 2-2020")
+        args = self._cite_args("JGJ 2-2020", offline=False, sources={"mohurd": source})
+        with (
+            mock.patch.object(cite_app, "resolve", return_value=target),
+            mock.patch.object(
+                cite_app,
+                "check_currency",
+                return_value=CurrencyCheck(CurrencyState.OFFLINE),
+            ),
+            self.assertRaises(AmbiguousCode),
+        ):
+            cite_app.run(self.store, args)
+        self.assertEqual(self.store.mentions_for(1), [])
+
+    def test_code_cite_with_two_decisive_numbers_for_one_book_is_ambiguous(self):
+        # 已落库的同一本书有两个决定性编号时，按编号引用也不能断言唯一的书名。
+        from guiju.application import cite as cite_app
+
+        book = MULTI["names"][1]
+        self.store.upsert_edition("GB2-2020", "GB 2-2020", None, "parsed")
+        self.store.add_mention(1, "GB2-2020", "primary", f"现批准《{book}》，编号为GB 2-2020。")
+        self.store.upsert_edition("GB2-2021", "GB 2-2021", None, "parsed")
+        self.store.add_mention(1, "GB2-2021", "primary", f"现批准《{book}》，编号为GB 2-2021。")
+        self.store.commit()
+        target = self._cite_target("code_local", "GB2-2020", "GB 2-2020")
+        args = self._cite_args("GB 2-2020", offline=True, sources={})
+        with (
+            mock.patch.object(cite_app, "resolve", return_value=target),
+            self.assertRaises(AmbiguousCode),
+        ):
+            cite_app.run(self.store, args)
 
     def test_cite_after_second_name_pull_uses_second_book_and_code(self):
         from guiju.application import cite as cite_app
@@ -421,6 +666,41 @@ class PullRealStoreTest(unittest.TestCase):
             emitted2 = cite_app.run(self.store, args2)
         self.assertTrue(emitted2["cite"].startswith(f"《{MULTI['names'][1]}》"))
 
+    def test_code_with_unique_body_evidence_downloads_same_book_as_cite(self):
+        from guiju.application import cite as cite_app
+
+        ref = "GB 2-2020"
+        text = f"现批准《{MULTI['names'][1]}》，编号为{ref}。"
+        source, pulled = self._run(text, "code_local", ref, code_key="GB2-2020")
+        ctx = AppContext(store=self.store, currency=NullCurrency(), sources={}, offline=True)
+        cited = cite_app.run(self.store, argparse.Namespace(ref=ref, offline=True, app_context=ctx))
+        self.assertEqual(source.downloads, [attachments_for(MULTI)[1].url])
+        self.assertEqual((pulled["name"], pulled["code"]), (cited["name"], cited["code"]))
+
+    def test_two_names_in_same_number_evidence_are_ambiguous(self):
+        from guiju.application import cite as cite_app
+
+        ref = "GB 2-2020"
+        text = f"现批准《{MULTI['names'][0]}》《{MULTI['names'][1]}》，编号为{ref}。"
+        source, _ = self._run(text, "code_local", ref, expect_error=AmbiguousAttachment, code_key="GB2-2020")
+        self.assertEqual(source.downloads, [])
+        self.store.upsert_edition("GB2-2020", ref, None, "parsed")
+        self.store.add_mention(1, "GB2-2020", "primary", text)
+        with self.assertRaises(AmbiguousCode):
+            cite_app.run(
+                self.store,
+                argparse.Namespace(
+                    ref=ref,
+                    offline=True,
+                    app_context=AppContext(
+                        store=self.store,
+                        currency=NullCurrency(),
+                        sources={},
+                        offline=True,
+                    ),
+                ),
+            )
+
     def test_ambiguous_33_does_not_touch_existing_mentions(self):
         self.store.upsert_edition("GB2-2020", "GB 2-2020", None, "parsed")
         self.store.add_mention(1, "GB2-2020", "primary", "已有编号")
@@ -463,8 +743,11 @@ class McpAnnouncementSurfaceTest(unittest.TestCase):
             "category": "other",
         }
         target = {
-            "ann": ann, "code_key": None, "code_display": None,
-            "confidence": "unknown", "status": "",
+            "ann": ann,
+            "code_key": None,
+            "code_display": None,
+            "confidence": "unknown",
+            "status": "",
         }
 
         class FakeSource:
@@ -483,18 +766,26 @@ class McpAnnouncementSurfaceTest(unittest.TestCase):
             mock.patch.object(lookup_mod, "resolve", return_value=target),
             mock.patch("guiju.sources.registry", return_value={"mohurd": FakeSource()}),
         ):
-            response = server.handle({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {"name": "announcement", "arguments": {"ref": str(MULTI["id"])}},
-            })
+            response = server.handle(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": "announcement", "arguments": {"ref": str(MULTI["id"])}},
+                }
+            )
         payload = json.loads(response["result"]["content"][0]["text"])
         self.assertEqual(payload["attachment_verdict"], "ambiguous")
         self.assertIsNone(payload["attachment_url"], "多本公告不许给第一个附件的链接")
         self.assertEqual(len(payload["attachment_candidates"]), 2)
 
     def test_mcp_announcement_name_path_uses_second_book(self):
+        self._assert_second_book(via="name", ref=MULTI["names"][1])
+
+    def test_mcp_announcement_code_with_evidence_uses_second_book(self):
+        self._assert_second_book(via="code_local", ref="GB 2-2020", key="GB2-2020")
+
+    def _assert_second_book(self, *, via, ref, key=None):
         # P1-3 跨面：按第二本名称查 MCP，也必须用第二本做附件匹配，不能回退 doc_name。
         from guiju.application import resolve as lookup_mod
         from guiju.currency.native import Outcome
@@ -512,13 +803,20 @@ class McpAnnouncementSurfaceTest(unittest.TestCase):
         server = McpServer(Backend())
         self.addCleanup(server.close)
         ann = {
-            "id": MULTI["id"], "url": MULTI["url"],
-            "published_on": MULTI["published_on"], "title": MULTI["title"],
-            "doc_name": MULTI["doc_name"], "category": "other",
+            "id": MULTI["id"],
+            "url": MULTI["url"],
+            "published_on": MULTI["published_on"],
+            "title": MULTI["title"],
+            "doc_name": MULTI["doc_name"],
+            "category": "other",
         }
         target = {
-            "ann": ann, "code_key": None, "code_display": None,
-            "confidence": "unknown", "status": "", "via": "name",
+            "ann": ann,
+            "code_key": key,
+            "code_display": ref if key else None,
+            "confidence": "unknown",
+            "status": "",
+            "via": via,
         }
 
         class FakeSource:
@@ -526,7 +824,7 @@ class McpAnnouncementSurfaceTest(unittest.TestCase):
             api_mode = False
 
             def detail(self, url):
-                return "<html></html>", "正文"
+                return "<html></html>", f"现批准《{MULTI['names'][1]}》，编号为GB 2-2020。"
 
             def attachments(self, html):
                 return attachments_for(MULTI)
@@ -537,13 +835,17 @@ class McpAnnouncementSurfaceTest(unittest.TestCase):
             mock.patch.object(lookup_mod, "resolve", return_value=target),
             mock.patch("guiju.sources.registry", return_value={"mohurd": FakeSource()}),
         ):
-            response = server.handle({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": {
-                    "name": "announcement",
-                    "arguments": {"ref": MULTI["names"][1]},
-                },
-            })
+            response = server.handle(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "announcement",
+                        "arguments": {"ref": ref},
+                    },
+                }
+            )
         payload = json.loads(response["result"]["content"][0]["text"])
         self.assertEqual(payload["attachment_verdict"], "ok")
         self.assertEqual(payload["attachment_url"], attachments_for(MULTI)[1].url)

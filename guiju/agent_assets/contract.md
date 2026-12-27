@@ -10,6 +10,7 @@
 1. **主路径是 `--json`（CLI）与只读工具（MCP）**：
    - CLI 在 `--json` 下 `stdout` 只输出 JSON，日志与告警一律在 `stderr`；直接解析 `stdout`，不要正则人类输出。
    - MCP 服务仅提供只读工具：`query`（查编号现行状态与 `replaced_by`）、`verify`（返回 `code<TAB>status`）、`batch`（仅接受内联 `codes[]`）、`announcement`（仅返回公告与附件元数据，不下载不落盘）、`atlas_search`（只读检索本地图集索引）；MCP 不提供安装或业务写盘能力（首次调用若缺库只建空 schema，属本地缓存），也**永远不会返回退出码 `11`**。
+   - `query`、`verify`、`batch` 只查版本。`current` 不证明具体条款仍有效或具有强制性。引用前另查局部修订和废止公告，结合工程条件判断适用性。
 2. **全程无交互、多候选交人选**：
    - 工具不存在交互确认提示；当遇到 `32`（`ambiguous_code`）或 `33`（`ambiguous_attachment`）时，必须停下并把 `candidates` 原样交由人工选择，禁止按年份、字母序或文件顺序自行定版/兜底取第一个（`32` 也可能是同一公告下的多份文档，如上下册或附件）。
 3. **版权与合规边界（不可绕过）**：
@@ -32,7 +33,7 @@
 想知道某编号是什么/是否现行？      → guiju which <编号|名称> --json   （无需预先建索引；支持国标/行标/上海地标与标准图集）
    · 返回 currency[{code,status,name,replaced_by?}] + announcement{id,...}（图集固定返回 announcement=null 与版权提示）
    · status: current / superseded / upcoming / withdrawn / unknown；unknown 不等于现行
-   · currency_from_cache=true 表示时效服务不可达、退回本地缓存：结论可用但可能已过时
+   · currency_from_cache=true 表示命中缓存；currency_stale=true 才表示上游失败后使用旧缓存
    · currency_endpoint 显示实际生效端点，可用于核对是否禁用了时效服务
 要检索工程建设标准图集目录吗？     → guiju atlas {sync|search|list} --json
    · guiju atlas sync [--if-stale N] --json 同步国标电子书库简明目录（仅写本地图集目录索引，不下载图集 PDF）
@@ -50,6 +51,7 @@
    · 命中多条 → 32；无命中 → 31；已有文件 → 10；废止版仍带 status=withdrawn 告警
 只要标准引用串吗？                 → guiju cite <编号|公告ID|URL> [条款号] --json
    · --strict 与 --offline 互斥（离线无法校验现行性 → exit 2），不要混传
+   · --strict 不核验条款效力。verification_scope.clause.state 为 not_requested（未指定）、not_checked（条款未核验）或 affected（见 notices 中的官方原句及链接）。
 要启动/接入 MCP 服务吗？           → guiju mcp [--http --host HOST --port PORT]
    · 默认 stdio；--http 提供 POST /mcp 与 GET /health
    · 工具：query / verify / batch / announcement / atlas_search
@@ -143,6 +145,8 @@
 `weak_primary` 单独出现时不足以自动定版：缺少 `primary`/`target_of_revision` 强证据时，工具会返回 `32` 交由人选。
 
 ### 3. 引用串带 `warnings` 不得直接入文
+
+即使 `warnings` 为空，条号也只做了格式规范化。`verification_scope.version.state=checked` 表示完成了版本查询，不代表版本现行。`affected` 只说明本地公告明确提及该版该条的变动，须复核原文和实施日期，不能据此判定整本废止。未匹配到摘录不代表没有公告。
 
 `cite --json` 若返回非空 `warnings`（如版本被替代/废止、编号未核实或存在歧义），**不得直接写入正式监理文书**；应要求加 `--strict` 硬校验或交人工复核。
 

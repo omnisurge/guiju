@@ -69,6 +69,8 @@ class Codes:
     primary_key: str | None = None
     primary_display: str | None = None
     confidence: Confidence = Confidence.NONE
+    # 多书公告中未能独立定版的编号，不继承本次选书的置信度。
+    ambiguous_keys: frozenset[str] = frozenset()
 
     @property
     def superseded(self) -> tuple[Mention, ...]:
@@ -186,6 +188,10 @@ def _role_for(sentence: str, pos: int, doc_name: str | None) -> Role:
     head = clause[: pos - clause_start]
     tail = clause[pos - clause_start :]
 
+    # “废止《X》GB 1-2020 第5.2.1条”的宾语是条款，不是整本标准。
+    code = _CODE_RE.match(tail)
+    if code and re.match(r"\s*第\s*\d+(?:\.\d+)*\s*条", tail[code.end():]):
+        return Role.MENTIONED
     if any(w in head for w in _REVISION_WORDS):
         return Role.TARGET_OF_REVISION
     # 「废止GB 50016-2014」「废止《X》GB …」：动词在编号之前（编号是宾语）→ 旧版。

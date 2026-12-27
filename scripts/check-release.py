@@ -53,11 +53,12 @@ class Checker:
         if condition:
             return True
         self.failures.append(message)
-        print(f"[FAIL] {message}")
         return False
 
     def finish(self) -> int:
         if self.failures:
+            for failure in self.failures:
+                print(f"[FAIL] {failure}")
             print()
             print(f"{self.label}：FAIL（{len(self.failures)} 项失败 / 共 {self.checks} 项检查）")
             return 1
@@ -94,9 +95,6 @@ def _headings(text: str) -> list[str]:
     return [match.group(1).strip() for match in re.finditer(r"^##\s+(.+)$", text, flags=re.MULTILINE)]
 
 
-def _first_heading(text: str) -> str:
-    headings = _headings(text)
-    return headings[0] if headings else ""
 
 
 def _section(text: str, title: str) -> str:
@@ -130,12 +128,6 @@ def _discovered_test_count() -> int:
     return suite.countTestCases()
 
 
-def _extract_count(pattern: str, text: str, label: str, checker: Checker) -> int | None:
-    match = re.search(pattern, text)
-    if not match:
-        checker.check(False, f"{label}：找不到当前单测计数（期望模式 {pattern!r}）")
-        return None
-    return int(match.group(1))
 
 
 def check_docs(checker: Checker, *, allow_unreleased: bool = True) -> tuple[str, str, int | None]:
@@ -181,22 +173,11 @@ def check_docs(checker: Checker, *, allow_unreleased: bool = True) -> tuple[str,
         f"> v{pretty} 发布包" in readme,
         f"README 缺少「> v{pretty} 发布包与完整自部署步骤」",
     )
-    readme_count = _extract_count(r"\|\s*单测 / 端到端\s*\|\s*(\d+) 项单测", readme, "README", checker)
-    checker.check("39/39" in readme, "README 没有写当前完整联网 e2e 39/39")
+    checker.check("docs/ACCEPTANCE.md" in readme, "README 缺少验收记录链接")
 
-    # 4) HANDOFF 首段
-    handoff = _read("HANDOFF.md")
-    head = "\n".join(handoff.splitlines()[:10])
-    checker.check(
-        f"状态：**v{pretty} 已发布**" in head,
-        f"HANDOFF 首段没有「状态：**v{pretty} 已发布**」",
-    )
-    handoff_count = _extract_count(r"单测 \*\*(\d+) 项\*\*", head, "HANDOFF", checker)
-    checker.check("39/39" in head, "HANDOFF 首段没有写完整联网 e2e 39/39")
-    checker.check(
-        f"https://github.com/omnisurge/guiju/releases/tag/v{pretty}" in handoff,
-        f"HANDOFF 缺少发布页 https://github.com/omnisurge/guiju/releases/tag/v{pretty}",
-    )
+    # 4) 冻结版本不等于已经发布。
+    head = "\n".join(_read("HANDOFF.md").splitlines()[:10])
+    checker.check(f"v{pretty} " in head and "docs/ACCEPTANCE.md" in head, "HANDOFF 缺少当前版本与验收链接")
 
     # 5) INSTALL 标题与下载名
     install = _read("INSTALL.md")
@@ -215,50 +196,27 @@ def check_docs(checker: Checker, *, allow_unreleased: bool = True) -> tuple[str,
         "INSTALL 没有明确 Linux / macOS 平台",
     )
 
-    # 6) ACCEPTANCE 顶部与当前版本段
+    # 6) 只认当前版本的验收记录。候选可明确标为待验收，正式产物必须全过且零跳过。
     acceptance = _read("docs/ACCEPTANCE.md")
-    acc_head = "\n".join(acceptance.splitlines()[:8])
-    checker.check(
-        f"最新发布验收：**v{pretty}" in acc_head,
-        f"ACCEPTANCE 顶部不是「最新发布验收：**v{pretty}」",
-    )
-    acc_count = _extract_count(r"\*\*(\d+) 项单测\*\*", acc_head, "ACCEPTANCE 顶部", checker)
-    checker.check("39/39" in acc_head, "ACCEPTANCE 顶部没有写完整联网 e2e 39/39")
     section = _release_section(acceptance, pretty)
-    checker.check(bool(section), f"ACCEPTANCE 缺少 v{pretty} 的发布记录段")
-    if section:
-        matrix = re.search(r"各\s*(\d+)/\d+\s*通过", section)
-        checker.check(bool(matrix), "ACCEPTANCE 当前版本段缺少「各 N/N 通过」单测矩阵")
-        if matrix and acc_count is not None:
-            checker.check(
-                int(matrix.group(1)) == acc_count,
-                f"ACCEPTANCE 顶部 {acc_count} 项与版本段 {matrix.group(1)} 项不一致",
-            )
-        checker.check("39/39" in section, "ACCEPTANCE 当前版本段没有写完整联网 e2e 39/39")
-
-    # 7) 文档计数一致（README / HANDOFF / ACCEPTANCE）
-    counts = [count for count in (readme_count, handoff_count, acc_count) if count is not None]
-    if len(counts) == 3:
-        checker.check(
-            len(set(counts)) == 1,
-            f"README/HANDOFF/ACCEPTANCE 的当前单测计数不一致：{counts}",
-        )
-        current_count = counts[0]
-        checker.check(current_count > 0, "当前单测计数必须大于 0")
+    checker.check(bool(section), f"ACCEPTANCE 缺少 v{pretty} 的验收记录")
+    matrix = re.search(r"^- 单测：(\d+)/(\d+) 通过$", section, re.M)
+    current_count = int(matrix[1]) if matrix else None
+    checker.check(
+        bool(matrix and current_count and current_count == int(matrix[2])),
+        f"v{pretty} 单测记录缺失或未全部通过",
+    )
+    if not (is_unreleased and allow_unreleased):
         actual_count = _discovered_test_count()
-        checker.check(actual_count > 0, "当前工作树发现的单测数量必须大于 0")
-        if is_unreleased and allow_unreleased:
-            print(
-                f"开发期（CHANGELOG 含 Unreleased）：当前发现 {actual_count} 项单测，"
-                f"已发版基线 {current_count} 项；发版冻结时恢复精确比对"
-            )
-        else:
-            checker.check(
-                actual_count == current_count,
-                f"文档写 {current_count} 项单测，但当前工作树实际发现 {actual_count} 项",
-            )
-    else:
-        current_count = None
+        checker.check(actual_count == current_count, f"验收记录写 {current_count} 项单测，实际发现 {actual_count} 项")
+
+    live = re.findall(r"^- 完整联网 e2e：(.*)$", section, re.M)
+    if not (allow_unreleased and live == ["待验收"]):
+        passed = re.fullmatch(r"(\d+)/(\d+) 通过，跳过 0", live[0]) if len(live) == 1 else None
+        checker.check(
+            bool(passed and int(passed[1]) == int(passed[2]) >= 39),
+            f"v{pretty} 完整联网 e2e 须至少覆盖现有 39 项、全部通过且零跳过",
+        )
 
     # 8) POSIX-only 平台声明
     checker.check(
@@ -275,15 +233,9 @@ def check_docs(checker: Checker, *, allow_unreleased: bool = True) -> tuple[str,
         audit_name = audit_matches[0].name
         audit_text = audit_matches[0].read_text(encoding="utf-8")
         checker.check(f"v{pretty}" in audit_text, f"{audit_name} 没有写明 v{pretty}")
-        checker.check("39/39" in audit_text, f"{audit_name} 没有记录联网 e2e 39/39")
-        if current_count is not None:
-            checker.check(str(current_count) in audit_text, f"{audit_name} 没有记录当前单测计数 {current_count}")
+        checker.check("ACCEPTANCE.md" in audit_text, f"{audit_name} 缺少验收记录链接")
         docs_readme = _read("docs/README.md")
         checker.check(audit_name in docs_readme, f"docs/README.md 索引没有链接 {audit_name}")
-        remediation = _read("docs/remediation-2026-11-18.md")
-        remediation_head = "\n".join(remediation.splitlines()[:15])
-        checker.check("后续状态" in remediation_head, "docs/remediation 顶部没有「后续状态见新记录」按语")
-        checker.check(audit_name in remediation_head, f"docs/remediation 顶部没有链接 {audit_name}")
 
     notes = ROOT / RELEASE_NOTES_DIR / f"v{pretty}.md"
     checker.check(notes.is_file(), f"缺少 release notes：{notes.relative_to(ROOT)}")

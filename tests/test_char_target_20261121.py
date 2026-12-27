@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from guiju._version import __version__
 from guiju.net.block import BlockDetector
 from guiju.net.body import BodyClient, finalize
 from guiju.net.policy import BodyPolicy
@@ -82,7 +83,12 @@ class CharacterizationTest(unittest.TestCase):
         actual = record_case(case_id, self.backend)
         for field in REQUIRED:
             self.assertIn(field, case["target"], f"{case_id} missing target.{field}")
-            self.assertEqual(actual[field], case["target"][field], f"{case_id}.{field}")
+            expected = case["target"][field]
+            if field == "request_headers" and "user-agent" in expected:
+                # 冻结快照保留原值；实际请求仍须精确匹配当前版本和完整合规声明。
+                ua = expected["user-agent"].replace("guiju/1.6.1 ", f"guiju/{__version__} ", 1)
+                expected = {**expected, "user-agent": ua}
+            self.assertEqual(actual[field], expected, f"{case_id}.{field}")
         self.assertEqual(set(actual), set(REQUIRED))
 
     def validate_case(self, case: dict, case_id: str = "?") -> None:

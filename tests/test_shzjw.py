@@ -196,8 +196,9 @@ class LocalStatusTest(unittest.TestCase):
             {"code": "DG/TJ08-2007-2026", "name": "地质灾害危险性评估技术标准",
              "status": "current", "implement_on": "2027-02-01"},
         ]
-        with mock.patch.object(localstatus.shzjw, "find", return_value=hits):
+        with mock.patch.object(shzjw.SOURCE, "find", return_value=hits) as find:
             recs = localstatus.records("DG/TJ08-2007")
+        find.assert_called_once_with("DG/TJ08-2007", prefer_exact=False)
         self.assertEqual(len(recs), 1)
         self.assertEqual(recs[0].status, "current")
         self.assertEqual(recs[0].source, "shzjw")
@@ -225,17 +226,19 @@ class WhichFallbackTest(unittest.TestCase):
         self.addCleanup(render.set_catalog, None)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        hits = [
+            {"code": "DG/TJ08-2007-2026", "name": "地质灾害危险性评估技术标准",
+             "status": "current", "implement_on": "2027-02-01"},
+        ]
         buf = io.StringIO()
         with (
             mock.patch.dict("os.environ", {"GUIJU_NO_AUTO_SYNC": "1"}),
             mock.patch.object(currency_mod.CachedCurrency, "lookup", return_value=[]),
-            mock.patch("guiju.localstatus.records",
-                       return_value=[currency_mod.Record(code="DG/TJ08-2007-2026", status="current",
-                                                        name="地质灾害危险性评估技术标准",
-                                                        source="shzjw")]),
+            mock.patch.object(shzjw.SOURCE, "find", return_value=hits) as find,
             redirect_stdout(buf),
         ):
             code = main(["which", "DG/TJ08-2007", "--db", str(Path(tmp.name) / "c.db"), "--json"])
+        find.assert_called_once_with("DG/TJ08-2007", prefer_exact=False)
         payload = json.loads(buf.getvalue())
         self.assertEqual(code, 0)
         self.assertEqual(payload["currency_source"], "shzjw")
