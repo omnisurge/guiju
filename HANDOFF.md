@@ -1,7 +1,7 @@
 # 规矩 guiju — 交接文档
 
 > 一句话：从官方站点取工程建设标准的**目录 + 正文 + 引用串 + 现行状态**，只搬运与校验，不生产内容。
-> 状态：**v1.6.2 发布候选**。发布与部署以[验收记录](docs/ACCEPTANCE.md)和[发版审计](docs/audit/release-1.6.2-20261223.md)为准。上一正式版为 v1.6.1。
+> **v1.6.2 已于 2026-12-23 正式发布**。[版本说明](docs/releases/v1.6.2.md) · [验收记录](docs/ACCEPTANCE.md) · [发布与部署审计](docs/audit/release-1.6.2-20261223.md)
 > 本文件包含版本历史记录；历史行中的 cmd/mcp、NAS spec-currency 是当时事实，不代表当前运行形态。当前形态见 [docs/README.md](docs/README.md)。
 > ADR 0001–0008 均已关闭（v1.5.0 开发/使用态约束与技能解耦及跨 Harness 分发见 [docs/adr/0008-agent-skills-and-usage-decoupling.md](docs/adr/0008-agent-skills-and-usage-decoupling.md)，索引见 [docs/adr/README.md](docs/adr/README.md)）；当前时效只使用 **native**，`GUIJU_CURRENCY` 只认 `native[:off|dir]` / `off`。香港部署状态以最新部署回执为准。
 

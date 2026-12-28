@@ -120,9 +120,9 @@ guiju status
 
 全局开关：`--json`（stdout 只有 JSON）、`--quiet`、`--db PATH`。
 
-### MCP 批量核验（开发中）
+### MCP 批量核验
 
-`batch` 继续接受内联 `codes[]`。新响应在 `content` 末尾追加 JSON，包含按原输入顺序排列的 `items` 和分别按输入、版本计数的 `summary`。不要从旧摘要的「完成」推算成功输入数。兼容策略与字段见 [ADR 0013](docs/adr/0013-mcp-batch-item-results.md)。
+`batch` 继续接受内联 `codes[]`。从 v1.6.2 起，成功响应在 `content` 末尾追加 JSON，包含按原输入顺序排列的 `items` 和分别按输入、版本计数的 `summary`。不要从旧摘要的「完成」推算成功输入数。兼容策略与字段见 [ADR 0013](docs/adr/0013-mcp-batch-item-results.md)。
 
 ### 检索行为（三层召回，结果按相关性排序）
 

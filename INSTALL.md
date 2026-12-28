@@ -12,11 +12,7 @@
 
 ## 2. 本机安装（推荐 wheel）
 
-正式发布后从下列地址下载 wheel。候选验收请使用本地构建包，不从尚未发布的标签下载：
-
-    https://github.com/omnisurge/guiju/releases/tag/v1.6.2
-
-安装到独立虚拟环境：
+以下命令从 [v1.6.2 正式发布页](https://github.com/omnisurge/guiju/releases/tag/v1.6.2) 下载 wheel 并安装到独立虚拟环境。文件的 SHA-256 可在发布页的 `SHA256SUMS` 或[验收记录](docs/ACCEPTANCE.md)中核对。
 
     python3 -m venv /opt/guiju-venv
     curl -L -o /tmp/guiju-1.6.2-py3-none-any.whl \

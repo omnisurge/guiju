@@ -1,6 +1,6 @@
 # 历史审计记录索引
 
-> 更新时间：2026-12-15
+> 更新时间：2026-12-28
 
 本目录是历史证据，不是当前施工说明。审计记录中的 NAS、spec-currency、cmd/mcp 均为当时现场事实；当前运行形态见 [docs/README.md](../README.md)。
 
@@ -23,3 +23,4 @@
 | [release-1.4.0-20261127.md](release-1.4.0-20261127.md) | 2026-11-27 | 1.4.0 正式发版记录（标准图集只读时效与完整目录索引、`guiju atlas`、MCP `atlas_search`、PEP 639 与显式年份护栏） |
 | [release-1.5.0-20261127.md](release-1.5.0-20261127.md) | 2026-11-27 | 1.5.0 正式发版记录（开发/使用态 Agent 约束与技能解耦、`guiju/agent_assets/` 单一真源、`guiju agent`、MCP `initialize.instructions` 与双层净化守卫） |
 | [deploy-hk-script-20261206.md](deploy-hk-script-20261206.md) | 2026-12-06 | hk 部署脚本化与端到端验证（含一次真实失败回退） |
+| [release-1.6.2-20261223.md](release-1.6.2-20261223.md) | 2026-12-23 | 1.6.2 正式发布与[部署回执](deploy-hk-1.6.2-20261223.json) |

@@ -1,8 +1,8 @@
 # guiju 文档索引与状态
 
-> 更新时间：2026-12-23
+> 更新时间：2026-12-28
 >
-> 当前发布：**1.6.1（2026-12-15）**；发版事实见 [docs/audit/release-1.6.1-20261215.md](audit/release-1.6.1-20261215.md)。1.5.0 / 1.4.0 / 1.3.0 / 1.2.0 / 1.2.0a4 记录保留作历史。
+> 当前正式版为 **1.6.2（2026-12-23）**。[发布页](https://github.com/omnisurge/guiju/releases/tag/v1.6.2) · [验收记录](ACCEPTANCE.md) · [发版审计](audit/release-1.6.2-20261223.md)
 
 目的：把“当前文档”和“历史证据”分开，避免历史迁移记录被误当成当前运行说明。历史文档不重写事实，也不删除；ADR 接受后只增状态索引，不改写决策原文。
 
@@ -16,13 +16,13 @@
 | [INSTALL.md](../INSTALL.md) | 当前 | 安装、自部署、回退 |
 | [HANDOFF.md](../HANDOFF.md) | 当前 | 交接状态、已验证事实、踩坑记录 |
 | [deploy/README.md](../deploy/README.md) | 当前 | hk 生产服务部署与验证 |
-| [docs/ARCHITECTURE.md](ARCHITECTURE.md) | 当前（v1.6.1 已对齐） | 产品架构；第四节按实际结构描述 |
+| [docs/ARCHITECTURE.md](ARCHITECTURE.md) | 当前 | 产品架构与模块划分，核验证据的设计见 [ADR 0011](adr/0011-verification-scope-and-evidence.md) |
 | [docs/sources.md](sources.md) | 当前基线（2026-10-31 实测） | 数据源现状；目录数量以 `guiju status` 为准，图集只读目录见 README/HANDOFF |
 | [docs/ACCEPTANCE.md](ACCEPTANCE.md) | 当前发布记录 + 历史验收 | 验收记录；顶部为最新发布，以下按版本保留 |
-| [v1.6.2 候选](audit/release-1.6.2-20261223.md) | 候选验收 | [变更与产物](releases/v1.6.2.md) |
-| [docs/audit/release-1.6.1-20261215.md](audit/release-1.6.1-20261215.md) | 当前发版记录 | 1.6.1（v1.6.1）发版事实与产物 |
+| [v1.6.2 发布与部署审计](audit/release-1.6.2-20261223.md) | 当前发版记录 | [变更与产物](releases/v1.6.2.md) · [部署回执](audit/deploy-hk-1.6.2-20261223.json) |
+| [docs/audit/release-1.6.1-20261215.md](audit/release-1.6.1-20261215.md) | 历史发版记录 | 1.6.1（v1.6.1）发版事实与产物 |
 | [docs/audit/release-1.6.0-20261206.md](audit/release-1.6.0-20261206.md) | 历史发版记录 | 1.6.0（v1.6.0）发版事实与产物 |
-| [docs/audit/deploy-hk-script-20261206.md](audit/deploy-hk-script-20261206.md) | 当前部署记录 | hk 部署脚本化与端到端验证（11 项验证 + 自动回退） |
+| [docs/audit/deploy-hk-script-20261206.md](audit/deploy-hk-script-20261206.md) | 历史部署记录 | hk 部署脚本化与端到端验证（11 项验证 + 自动回退） |
 | [docs/audit/release-1.5.0-20261127.md](audit/release-1.5.0-20261127.md) | 历史发版记录 | 1.5.0（v1.5.0）发版事实与产物 |
 | [docs/audit/release-1.4.0-20261127.md](audit/release-1.4.0-20261127.md) | 历史发版记录 | 1.4.0（v1.4.0）发版事实与产物 |
 | [docs/audit/release-1.3.0-20261126.md](audit/release-1.3.0-20261126.md) | 历史发版记录 | 1.3.0（v1.3.0）发版事实与产物 |
@@ -33,7 +33,7 @@
 | [docs/spec-1.3.0.md](spec-1.3.0.md) | 已完成（v1.3.0 已发布，S0–S6 全部闭环） | v1.3.0 迭代 Spec（M4 观测、去冗余、兼容门面退场、MCP 纯净化、测试收敛） |
 | [docs/spec-1.4.0.md](spec-1.4.0.md) | 已完成（v1.4.0 已发布，S0–S4 全部闭环） | v1.4.0 迭代 Spec（标准图集时效/替代链、`guiju atlas`、MCP `atlas_search`、PEP 639） |
 | [docs/spec-1.5.0.md](spec-1.5.0.md) | 已完成（v1.5.0 已发布，S0–S4 全部闭环） | v1.5.0 迭代 Spec（开发/使用约束与技能解耦、`guiju/agent_assets/`、`guiju agent`） |
-| [docs/adr/README.md](adr/README.md) | 当前索引 | 本项目 ADR 0001–0010 的唯一状态入口 |
+| [docs/adr/README.md](adr/README.md) | 当前索引 | 本项目各项 ADR 的实施与发布状态 |
 | [CHANGELOG.md](../CHANGELOG.md) | 当前 | 版本变更 |
 
 ## 历史文档（只读证据，不再更新）
